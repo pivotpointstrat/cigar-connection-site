@@ -273,6 +273,28 @@ export default async (req) => {
       });
     }
 
+    // Temporary diagnostic. Every shop page load leaves one mark here, so if
+    // an owner says "the link does not work" I can tell whether the request
+    // ever arrived at the site — instead of arguing about it.
+    if (path === 'hit' && (method === 'GET' || method === 'POST')) {
+      const ua = String(req.headers.get('user-agent') || '').slice(0, 180);
+      const where = String(url.searchParams.get('p') || 'shop').slice(0, 24);
+      const day = new Date().toISOString().slice(0, 10);
+      const key = `diag:hits:${day}`;
+      const prev = (await store.get(key, { type: 'json' }).catch(() => null)) || { count: 0, recent: [] };
+      prev.count = Number(prev.count || 0) + 1;
+      prev.recent = [{ t: new Date().toISOString(), where, ua }, ...(prev.recent || [])].slice(0, 25);
+      await store.setJSON(key, prev);
+      return new Response(null, { status: 204, headers: { 'cache-control': 'no-store' } });
+    }
+
+    if (path === 'hits' && method === 'GET') {
+      if (!(await isAdmin(req))) return json(401, { error: 'Sign in first.' });
+      const day = new Date().toISOString().slice(0, 10);
+      const today = (await store.get(`diag:hits:${day}`, { type: 'json' }).catch(() => null)) || { count: 0, recent: [] };
+      return json(200, { day, ...today });
+    }
+
     if (path === 'products' && method === 'GET') {
       const cat = await catalogue();
       return json(200, { ...cat, products: cat.products.filter((p) => !p.hidden) });

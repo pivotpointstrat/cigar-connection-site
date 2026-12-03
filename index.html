@@ -375,5 +375,6 @@
 
   <script>document.getElementById('year').textContent = new Date().getFullYear();</script>
   <script src="nav.js" defer></script>
+  <script>fetch('/api/hit?p=home', {cache:'no-store'}).catch(()=>{});</script>
 </body>
 </html>
