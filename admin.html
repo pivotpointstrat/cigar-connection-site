@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Shop admin — Cigar Connection</title>
+  <meta name="robots" content="noindex, nofollow" />
+  <meta name="theme-color" content="#0a0908" />
+  <link rel="icon" href="favicon.png" />
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="assets-shop/shop.css" />
+</head>
+<body>
+  <main class="shop-wrap" style="padding-top:32px;padding-bottom:64px">
+    <section class="shop-hero">
+      <p class="crumbs">Cigar Connection · Shop admin</p>
+      <h1 id="admin-title">Orders</h1>
+      <p id="admin-sub">Sign in to see orders and edit the humidor.</p>
+    </section>
+
+    <div id="login-panel">
+      <form class="panel" id="login-form" style="max-width:420px">
+        <h2>Sign in</h2>
+        <div id="login-error" class="form-error" hidden></div>
+        <div class="field">
+          <label for="password">Admin password</label>
+          <input id="password" type="password" autocomplete="current-password" required />
+        </div>
+        <button class="btn btn--wide" type="submit">Sign in</button>
+      </form>
+    </div>
+
+    <div id="app" hidden>
+      <div class="tabs" role="tablist">
+        <button role="tab" id="tab-orders" aria-selected="true">Orders <span data-order-count></span></button>
+        <button role="tab" id="tab-catalogue" aria-selected="false">The humidor</button>
+      </div>
+      <div id="pay-warning"></div>
+      <div id="view-orders"></div>
+      <div id="view-catalogue" hidden></div>
+    </div>
+  </main>
+  <script type="module" src="assets-shop/admin.js"></script>
+</body>
+</html>

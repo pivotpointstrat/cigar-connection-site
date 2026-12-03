@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <script>document.documentElement.className += ' js';</script>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Checkout — Cigar Connection</title>
+  <meta name="robots" content="noindex" />
+  <meta name="theme-color" content="#0a0908" />
+  <link rel="icon" href="favicon.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="assets-shop/shop.css" />
+</head>
+<body>
+  <header class="site-header">
+    <div class="wrap">
+      <a href="index.html" class="brand">
+        <img src="images/logo-light.png" alt="" class="brand-logo" />
+        <span class="brand-text">Cigar Connection<span>Riverside · Phnom Penh</span></span>
+      </a>
+      <nav class="nav" id="main-nav" aria-label="Main">
+        <a href="index.html">Home</a>
+        <a href="the-lounge.html">The Lounge</a>
+        <a href="cigars.html">Cigars</a>
+        <a href="shop.html">Order Online</a>
+        <a href="private-hire.html">Private Hire</a>
+        <a href="visit.html">Visit</a>
+      </nav>
+      <a class="cart-badge" href="cart.html">Cart <b data-cart-count style="display:none">0</b></a>
+      <button class="nav-toggle" type="button" aria-label="Menu" aria-expanded="false" aria-controls="main-nav">
+        <span class="nav-toggle-bars" aria-hidden="true"><i></i><i></i><i></i></span>
+      </button>
+    </div>
+  </header>
+
+  <main class="shop-wrap">
+    <section class="shop-hero">
+      <p class="crumbs"><a href="cart.html">Your cart</a> · Checkout</p>
+      <h1>Where is it going?</h1>
+      <p>We deliver across Phnom Penh by Grab. The fee is an estimate of the Grab fare from
+         the lounge to your door, and it is shown before you pay.</p>
+    </section>
+
+    <div id="checkout-root"></div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap">
+      <p class="footer-legal">
+        &copy; <span id="year">2026</span> Cigar Connection · 179 E0 Preah Sisowath Quay, Phnom Penh, Cambodia
+      </p>
+    </div>
+  </footer>
+
+  <script src="nav.js"></script>
+  <script src="assets-shop/vendor/qrcode.js"></script>
+  <script type="module" src="assets-shop/checkout.js"></script>
+</body>
+</html>

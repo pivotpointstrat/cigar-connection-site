@@ -1,0 +1,438 @@
+// Cigar Connection — shop API.
+//
+// One function serves everything the shop needs: the catalogue, the delivery
+// fee, placing an order, and the admin. Keeping it together means the price a
+// customer sees, the price they are charged and the price in the admin are all
+// computed by the same code.
+//
+// Rules this file holds to:
+//  · The browser never dictates a price. Every line is re-priced here from the
+//    catalogue, so a tampered cart cannot buy a $28 cigar for $1.
+//  · No order is ever lost. An order is written down BEFORE payment is offered,
+//    so a customer who cannot pay still appears in the admin.
+//  · An unconfigured payment shows an honest notice, never a borrowed or invented
+//    QR code. Paying the wrong person is worse than a visible gap.
+import { getStore } from '@netlify/blobs';
+
+// ── settings ────────────────────────────────────────────────────────────────
+const num = (v, d) => (Number.isFinite(Number(v)) ? Number(v) : d);
+const CFG = {
+  // The pickup point: the lounge upstairs at Paparazzi, Riverside.
+  shopLat: num(process.env.SHOP_LAT, 11.5657),
+  shopLon: num(process.env.SHOP_LON, 104.928),
+  baseFee: num(process.env.DELIVERY_BASE_FEE, 1.0),
+  perKm: num(process.env.DELIVERY_PER_KM, 0.3),
+  maxKm: num(process.env.DELIVERY_MAX_KM, 15),
+  minOrder: num(process.env.MIN_ORDER, 20),
+  currency: process.env.CURRENCY || 'USD',
+};
+
+const STORE = 'cc-shop';
+// Strong consistency matters here: a list() that misses the order placed two
+// seconds ago looks exactly like an order that was never saved. The admin must
+// never tell the lounge there are no orders when there is one waiting.
+const shopStore = () => getStore({ name: STORE, consistency: 'strong' });
+const money = (n) => Math.round(n * 100) / 100;
+
+const json = (code, body) =>
+  new Response(JSON.stringify(body), {
+    status: code,
+    headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+  });
+
+// ── catalogue ───────────────────────────────────────────────────────────────
+// The seed file is placeholders. Once the lounge's real humidor list is added
+// through the admin, the saved copy in Blobs becomes the catalogue and the seed
+// is only a fallback for a fresh deploy.
+async function catalogue() {
+  const store = shopStore();
+  const saved = await store.get('products', { type: 'json' }).catch(() => null);
+  if (saved && Array.isArray(saved.products) && saved.products.length) return saved;
+  const { default: seed } = await import('../../data/cigars.mjs');
+  return seed;
+}
+
+// ── delivery fee ────────────────────────────────────────────────────────────
+// Phnom Penh house numbers and street names are largely absent from open maps,
+// so a typed address is tried from the most specific form to the broadest
+// (the borey is usually the part that resolves), exactly as the cigar shop does.
+function geocodeCandidates(address) {
+  const parts = String(address || '').split(',').map((p) => p.trim()).filter(Boolean);
+  const out = [parts.join(', ')];
+  if (parts.length > 1) out.push(parts.slice(1).join(', '));
+  const local = parts.find((p) => /borey|phum|sangkat|khan|khum|village|commune/i.test(p));
+  if (local) out.push(local);
+  for (const n of [3, 2]) if (parts.length > n) out.push(parts.slice(-n).join(', '));
+  return [...new Set(out.filter((c) => c.length >= 3))].slice(0, 4);
+}
+
+async function geocode(address) {
+  for (const candidate of geocodeCandidates(address)) {
+    try {
+      const url = `https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=kh&q=${encodeURIComponent(candidate)}`;
+      const r = await fetch(url, {
+        headers: { 'user-agent': 'CigarConnectionShop/1.0 (cigarconnectionpp.com)' },
+      });
+      if (!r.ok) continue;
+      const hits = await r.json();
+      if (Array.isArray(hits) && hits.length) {
+        return { lat: Number(hits[0].lat), lon: Number(hits[0].lon), matched: candidate };
+      }
+    } catch {
+      /* try the next, broader candidate */
+    }
+    await new Promise((res) => setTimeout(res, 1100)); // Nominatim: max 1 request/second
+  }
+  return null;
+}
+
+async function drivingKm(lat, lon) {
+  const url =
+    `https://router.project-osrm.org/route/v1/driving/` +
+    `${CFG.shopLon},${CFG.shopLat};${lon},${lat}?overview=false`;
+  const r = await fetch(url);
+  if (!r.ok) throw new Error('route lookup failed');
+  const d = await r.json();
+  const meters = d?.routes?.[0]?.distance;
+  const seconds = d?.routes?.[0]?.duration;
+  if (!Number.isFinite(meters)) throw new Error('no route');
+  return { km: meters / 1000, minutes: Math.max(1, Math.round((seconds || 0) / 60)) };
+}
+
+async function quote({ address, lat, lon }) {
+  let point = Number.isFinite(lat) && Number.isFinite(lon) ? { lat, lon, matched: 'pin' } : null;
+  if (!point && address) point = await geocode(address);
+  if (!point) {
+    return { ok: false, reason: 'address_not_found', message: 'We could not find that address. Please add your sangkat or borey.' };
+  }
+  const route = await drivingKm(point.lat, point.lon);
+  if (route.km > CFG.maxKm) {
+    return {
+      ok: false,
+      reason: 'outside_area',
+      km: money(route.km),
+      message: `That address is ${route.km.toFixed(1)} km away — outside our ${CFG.maxKm} km delivery area. Please call the lounge.`,
+    };
+  }
+  const fee = money(Math.max(CFG.baseFee, CFG.baseFee + route.km * CFG.perKm));
+  return {
+    ok: true,
+    fee,
+    km: money(route.km),
+    minutes: route.minutes,
+    lat: point.lat,
+    lon: point.lon,
+    note: 'Estimate of the Grab fare from the lounge to your address, not a live Grab quote.',
+  };
+}
+
+// ── orders ──────────────────────────────────────────────────────────────────
+function orderId() {
+  const d = new Date();
+  const stamp = `${d.getUTCFullYear()}${String(d.getUTCMonth() + 1).padStart(2, '0')}${String(d.getUTCDate()).padStart(2, '0')}`;
+  const rand = Math.random().toString(36).slice(2, 6).toUpperCase();
+  return `CC-${stamp}-${rand}`;
+}
+
+// Re-price the cart from the catalogue. Anything unknown is refused rather than
+// guessed, and a line for a sold-out cigar is refused too.
+function priceCart(cart, products) {
+  const byId = new Map(products.map((p) => [String(p.id), p]));
+  const items = [];
+  for (const line of Array.isArray(cart) ? cart : []) {
+    const p = byId.get(String(line.id));
+    if (!p) return { error: 'One of those cigars is no longer in the catalogue. Please refresh the shop.' };
+    const qty = Math.max(1, Math.min(20, Math.floor(Number(line.qty) || 1)));
+    const unit = line.option === 'box' && p.box_price ? Number(p.box_price) : Number(p.price);
+    const isBox = line.option === 'box' && !!p.box_price;
+    const perCigar = isBox ? Math.round((unit / (p.box_of || 25)) * 100) / 100 : unit;
+    const available = isBox ? Math.floor(Number(p.stock || 0) / (p.box_of || 25)) : Number(p.stock || 0);
+    if (available < qty) {
+      return { error: `${p.brand} ${p.name} — only ${available} left in the humidor.` };
+    }
+    items.push({
+      id: String(p.id),
+      brand: p.brand,
+      name: p.name,
+      size: p.size,
+      option: isBox ? 'box' : 'single',
+      optionLabel: isBox ? `Box of ${p.box_of || 25}` : 'Single',
+      unit: money(unit),
+      perCigar,
+      qty,
+      lineTotal: money(unit * qty),
+    });
+  }
+  if (!items.length) return { error: 'Your cart is empty.' };
+  const subtotal = money(items.reduce((s, i) => s + i.lineTotal, 0));
+  return { items, subtotal };
+}
+
+function telegramText(order) {
+  const lines = order.items
+    .map((i) => `• ${i.qty} × ${i.brand} ${i.name} (${i.size}, ${i.optionLabel}) — $${i.lineTotal.toFixed(2)}`)
+    .join('\n');
+  return [
+    `🥃 <b>NEW ORDER ${order.id}</b>`,
+    `${order.customer.given} ${order.customer.family} · ${order.customer.phone}`,
+    ``,
+    lines,
+    ``,
+    `Subtotal: $${order.subtotal.toFixed(2)}`,
+    `Delivery: $${order.delivery.fee.toFixed(2)} (${order.delivery.km} km, ~${order.delivery.minutes} min by Grab)`,
+    `<b>Total: $${order.total.toFixed(2)}</b>`,
+    ``,
+    `📍 <b>${order.delivery.address}</b>`,
+    order.delivery.lat
+      ? `Pin: ${order.delivery.lat.toFixed(6)}, ${order.delivery.lon.toFixed(6)} — drop this pin in GrabMaps`
+      : `No pin — use the address above`,
+    order.delivery.landmark ? `Landmark: ${order.delivery.landmark}` : '',
+    ``,
+    order.payment.configured
+      ? `Payment: QR shown to the customer. Mark it paid in the admin once the money lands.`
+      : `⚠️ No payment QR configured — call the customer to arrange payment.`,
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+async function notifyOwner(order) {
+  const token = process.env.TELEGRAM_BOT_TOKEN;
+  const chat = process.env.TELEGRAM_CHAT_ID;
+  if (!token || !chat) return false;
+  try {
+    const r = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ chat_id: chat, text: telegramText(order), parse_mode: 'HTML' }),
+    });
+    return r.ok;
+  } catch {
+    return false;
+  }
+}
+
+// ── admin gate ──────────────────────────────────────────────────────────────
+async function adminToken() {
+  const pw = process.env.ADMIN_PASSWORD;
+  if (!pw) return null;
+  const { createHmac } = await import('node:crypto');
+  return createHmac('sha256', pw).update('cc-admin-v1').digest('hex');
+}
+
+async function isAdmin(req) {
+  const expected = await adminToken();
+  if (!expected) return false;
+  const cookie = req.headers.get('cookie') || '';
+  const m = cookie.match(/(?:^|;\s*)cc_admin=([^;]+)/);
+  if (!m) return false;
+  const { timingSafeEqual } = await import('node:crypto');
+  const a = Buffer.from(m[1]);
+  const b = Buffer.from(expected);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+// ── routes ──────────────────────────────────────────────────────────────────
+export default async (req) => {
+  const url = new URL(req.url);
+  const path = url.pathname.replace(/^\/api\/?/, '').replace(/\/$/, '');
+  const method = req.method.toUpperCase();
+  const store = shopStore();
+
+  try {
+    // Shop settings the pages need before anyone signs in.
+    if (path === 'config' && method === 'GET') {
+      return json(200, {
+        currency: CFG.currency,
+        minOrder: CFG.minOrder,
+        maxKm: CFG.maxKm,
+        baseFee: CFG.baseFee,
+        perKm: CFG.perKm,
+        payment: {
+          configured: !!process.env.KHQR_STATIC_PAYLOAD,
+          payee: process.env.KHQR_PAYEE_NAME || 'Cigar Connection',
+        },
+        pickup: {
+          label: process.env.PICKUP_LABEL || 'Cigar Connection — upstairs at Paparazzi, Riverside',
+          lat: CFG.shopLat,
+          lon: CFG.shopLon,
+        },
+      });
+    }
+
+    // The payment payload lives in the site's environment, never in the code:
+    // a copied payload would route this lounge's money into another client's
+    // account. Absent config returns an honest 503 the page turns into a notice.
+    if (path === 'payment' && method === 'GET') {
+      const payload = process.env.KHQR_STATIC_PAYLOAD || '';
+      if (!payload) return json(503, { error: 'No payment QR is configured on this site yet.' });
+      return json(200, {
+        payload,
+        payee: process.env.KHQR_PAYEE_NAME || 'Cigar Connection',
+        currency: CFG.currency,
+      });
+    }
+
+    if (path === 'products' && method === 'GET') {
+      const cat = await catalogue();
+      return json(200, { ...cat, products: cat.products.filter((p) => !p.hidden) });
+    }
+
+    if (path === 'fee' && method === 'POST') {
+      const body = await req.json().catch(() => ({}));
+      const lat = body.lat == null ? NaN : Number(body.lat);
+      const lon = body.lon == null ? NaN : Number(body.lon);
+      const q = await quote({ address: String(body.address || ''), lat, lon });
+      return json(q.ok ? 200 : 422, q);
+    }
+
+    if (path === 'checkout' && method === 'POST') {
+      const body = await req.json().catch(() => ({}));
+      const given = String(body.given || '').trim();
+      const family = String(body.family || '').trim();
+      const phone = String(body.phone || '').replace(/[^\d+]/g, '');
+      const address = String(body.address || '').trim();
+      const landmark = String(body.landmark || '').trim();
+      if (!given || !family) return json(400, { error: 'Please enter your first and last name.' });
+      if (phone.replace(/\D/g, '').length < 8) return json(400, { error: 'Please enter a phone number we can reach you on.' });
+      if (address.length < 6) return json(400, { error: 'Please enter your delivery address.' });
+
+      const cat = await catalogue();
+      const priced = priceCart(body.cart, cat.products);
+      if (priced.error) return json(400, { error: priced.error });
+      if (priced.subtotal < CFG.minOrder) {
+        return json(400, {
+          error: `The minimum order is $${CFG.minOrder.toFixed(2)}. You are $${(CFG.minOrder - priced.subtotal).toFixed(2)} away.`,
+        });
+      }
+
+      const lat = body.lat == null ? NaN : Number(body.lat);
+      const lon = body.lon == null ? NaN : Number(body.lon);
+      const q = await quote({ address, lat, lon });
+      if (!q.ok) return json(422, { error: q.message, reason: q.reason });
+
+      const order = {
+        id: orderId(),
+        createdAt: new Date().toISOString(),
+        status: 'awaiting_payment',
+        customer: { given, family, phone },
+        delivery: {
+          address,
+          landmark,
+          lat: q.lat,
+          lon: q.lon,
+          km: q.km,
+          minutes: q.minutes,
+          fee: q.fee,
+        },
+        items: priced.items,
+        subtotal: priced.subtotal,
+        total: money(priced.subtotal + q.fee),
+        payment: { method: 'khqr', configured: !!process.env.KHQR_STATIC_PAYLOAD },
+      };
+
+      await store.setJSON(`order:${order.id}`, order);
+      const notified = await notifyOwner(order);
+
+      return json(200, {
+        order: {
+          id: order.id,
+          total: order.total,
+          subtotal: order.subtotal,
+          delivery: { fee: order.delivery.fee, km: order.delivery.km, minutes: order.delivery.minutes },
+          items: order.items.map((i) => ({ brand: i.brand, name: i.name, size: i.size, optionLabel: i.optionLabel, qty: i.qty, lineTotal: i.lineTotal })),
+        },
+        notified,
+        payment: order.payment,
+      });
+    }
+
+    // ── admin ──
+    if (path === 'admin/login' && method === 'POST') {
+      const expected = process.env.ADMIN_PASSWORD;
+      if (!expected) return json(503, { error: 'No admin password is set on this site yet.' });
+      const body = await req.json().catch(() => ({}));
+      if (String(body.password || '') !== expected) return json(401, { error: 'That password is not right.' });
+      const token = await adminToken();
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: {
+          'content-type': 'application/json',
+          'set-cookie': `cc_admin=${token}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000`,
+        },
+      });
+    }
+
+    if (path.startsWith('admin/') && !(await isAdmin(req))) {
+      return json(401, { error: 'Not signed in.' });
+    }
+
+    if (path === 'admin/orders' && method === 'GET') {
+      const list = await store.list({ prefix: 'order:' });
+      const orders = [];
+      for (const key of list.blobs || []) {
+        const o = await store.get(key.key, { type: 'json' }).catch(() => null);
+        if (o) orders.push(o);
+      }
+      orders.sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
+      const counts = orders.reduce((acc, o) => ((acc[o.status] = (acc[o.status] || 0) + 1), acc), {});
+      return json(200, { orders, counts, paymentConfigured: !!process.env.KHQR_STATIC_PAYLOAD });
+    }
+
+    if (path === 'admin/order' && method === 'POST') {
+      const body = await req.json().catch(() => ({}));
+      const id = String(body.id || '');
+      const status = String(body.status || '');
+      const allowed = ['awaiting_payment', 'paid', 'delivering', 'delivered', 'cancelled'];
+      if (!allowed.includes(status)) return json(400, { error: 'Unknown status.' });
+      const order = await store.get(`order:${id}`, { type: 'json' }).catch(() => null);
+      if (!order) return json(404, { error: 'Order not found.' });
+      order.status = status;
+      order.updatedAt = new Date().toISOString();
+      await store.setJSON(`order:${id}`, order);
+      return json(200, { ok: true, order });
+    }
+
+    if (path === 'admin/products' && method === 'POST') {
+      const body = await req.json().catch(() => ({}));
+      const cat = await catalogue();
+      if (body.action === 'reset') {
+        await store.delete('products').catch(() => {});
+        const fresh = await catalogue();
+        return json(200, { ok: true, products: fresh.products.length });
+      }
+      if (body.action !== 'save') return json(400, { error: 'Unknown action.' });
+      const p = body.product || {};
+      if (!p.brand || !p.name || !Number.isFinite(Number(p.price))) {
+        return json(400, { error: 'A cigar needs a brand, a name and a price.' });
+      }
+      const products = cat.products.slice();
+      const record = {
+        id: p.id || `cc-${Date.now().toString(36)}`,
+        brand: String(p.brand).trim().toUpperCase(),
+        name: String(p.name).trim(),
+        vitola: String(p.vitola || '').trim(),
+        size: String(p.size || '').trim(),
+        strength: String(p.strength || '').trim(),
+        country: String(p.country || '').trim(),
+        price: money(Number(p.price)),
+        box_of: Number(p.box_of) || null,
+        box_price: p.box_price ? money(Number(p.box_price)) : null,
+        stock: Math.max(0, Math.floor(Number(p.stock) || 0)),
+        image: p.image ? String(p.image) : null,
+        hidden: !!p.hidden,
+        placeholder: false,
+      };
+      const idx = products.findIndex((x) => String(x.id) === String(record.id));
+      if (idx >= 0) products[idx] = record;
+      else products.push(record);
+      await store.setJSON('products', { note: 'Edited in the admin', currency: CFG.currency, products });
+      return json(200, { ok: true, product: record, count: products.length });
+    }
+
+    return json(404, { error: 'Unknown endpoint.' });
+  } catch (err) {
+    console.error('shop api error', path, err);
+    return json(500, { error: 'Something went wrong. Please try again, or call the lounge.' });
+  }
+};

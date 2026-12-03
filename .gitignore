@@ -1,3 +1,8 @@
 images/_originals/
 .DS_Store
 *.log
+
+# Local Netlify folder
+.netlify
+node_modules/
+.netlify/

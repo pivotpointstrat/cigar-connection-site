@@ -1,4 +1,4 @@
-# Cigar Connection — static site. Plain HTML/CSS, no framework, no build step.
+# Cigar Connection — static site + a shop API. Plain HTML/CSS, no framework.
 #
 # This file exists so connecting the repo to Netlify is ONE click: Netlify reads
 # `publish` here and skips its "build command / publish directory" questions.
@@ -7,8 +7,20 @@
 [build]
   publish = "."
   command = ""
+  functions = "netlify/functions"
+
+[functions]
+  node_bundler = "esbuild"
 
 # Netlify serves the site's own 404.html automatically — no redirect needed.
+
+# One function serves the whole shop API. Keeping the catalogue, the delivery
+# fee, the order and the admin in one place means they cannot drift apart.
+[[redirects]]
+  from = "/api/*"
+  to = "/.netlify/functions/api/:splat"
+  status = 200
+  force = true
 
 # Images never change under the same filename, so cache them hard.
 [[headers]]
@@ -21,6 +33,13 @@
   for = "/*.html"
   [headers.values]
     Cache-Control = "public, max-age=0, must-revalidate"
+
+# Nothing from the shop API may be cached: an order or a stock level read from
+# a cache is a wrong answer.
+[[headers]]
+  for = "/api/*"
+  [headers.values]
+    Cache-Control = "no-store"
 
 # The enquiry form on private-hire.html is handled by Netlify Forms.
 # Submissions appear under Site → Forms. Add an email notification there
