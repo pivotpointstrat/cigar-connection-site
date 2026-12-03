@@ -106,29 +106,59 @@ grid.addEventListener('click', (e) => {
 [q, brandSel, sortSel].forEach((el) => el.addEventListener('input', render));
 
 (async function start() {
+  // The cigars are drawn from a static file that sits next to the page, then
+  // corrected from the API. A slow or blocked API must never leave a customer
+  // staring at an empty humidor — the worst case is now a list a few minutes
+  // out of date, not a blank page.
+  let warning = '';
+  try {
+    const stat = await fetch('assets-shop/catalogue.json', { cache: 'no-cache' }).then((r) => r.json());
+    products = stat.products || [];
+    drawBrands();
+    notice.innerHTML = '<div class="notice">Loading prices…</div>';
+    render();
+  } catch {
+    // fall through to the API below
+  }
+
   try {
     const [p, c] = await Promise.all([api('products'), api('config')]);
     products = p.products || [];
     cfg = c;
+    drawBrands();
+    paintNotice();
+    render();
+  } catch (err) {
+    if (products.length) {
+      // The list is on screen; say plainly that the prices are the saved ones.
+      warning = 'Live prices are unreachable from this connection, so this is the saved price list. Add to cart still works — we confirm the price with you before you pay.';
+      paintNotice();
+      render();
+    } else {
+      showError(msg, err.message || 'The humidor could not be loaded.');
+      msg.hidden = false;
+    }
+  }
+
+  function drawBrands() {
     const brands = [...new Set(products.map((x) => x.brand))].sort();
     brandSel.innerHTML =
       '<option value="">All brands</option>' +
       brands.map((b) => `<option value="${esc(b)}">${esc(b)}</option>`).join('');
+  }
 
-    const min = money(cfg.minOrder);
+  function paintNotice() {
+    const min = money(cfg?.minOrder ?? 20);
     const parts = [`Minimum order ${min} · delivery by Grab, fee shown at checkout · pay by QR.`];
     if (products.some((x) => x.placeholder)) {
       parts.push(
         '<strong>Placeholder catalogue.</strong> These are example cigars and example prices so the shop can be built and tested. The real humidor list replaces them before the shop opens.'
       );
     }
-    if (!cfg.payment.configured) {
+    if (cfg && cfg.payment && !cfg.payment.configured) {
       parts.push('<strong>Payment QR not connected yet</strong> — an order placed today is recorded and the lounge will call you to arrange payment.');
     }
-    notice.innerHTML = `<div class="notice${cfg.payment.configured ? '' : ' notice--warn'}">${parts.join('<br />')}</div>`;
-    render();
-  } catch (err) {
-    showError(msg, err.message || 'The humidor could not be loaded.');
-    msg.hidden = false;
+    if (warning) parts.push(warning);
+    notice.innerHTML = `<div class="notice notice--warn">${parts.join('<br />')}</div>`;
   }
 })();

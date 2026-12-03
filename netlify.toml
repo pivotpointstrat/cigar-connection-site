@@ -22,6 +22,14 @@
   status = 200
   force = true
 
+# The shop answers on /order as well as /shop.html and /shop. A path the phone
+# has never asked for cannot be a stale cached answer — useful when a customer
+# or the owner swears the shop "is not there".
+[[redirects]]
+  from = "/order"
+  to = "/shop.html"
+  status = 200
+
 # Images never change under the same filename, so cache them hard.
 [[headers]]
   for = "/images/*"
