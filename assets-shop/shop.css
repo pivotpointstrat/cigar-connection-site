@@ -4,6 +4,10 @@
 
 .shop-wrap { max-width: var(--wrap, 1120px); margin: 0 auto; padding: 0 20px; }
 
+/* Without this, a .btn (display: flex) still shows when the hidden attribute
+   is set — the Delete button on a new cigar and a photo's Remove button. */
+[hidden] { display: none !important; }
+
 .shop-hero { padding: 26px 0 8px; }
 .shop-hero h1 { font-family: var(--serif); font-size: clamp(30px, 4vw, 46px); margin: 0 0 8px; letter-spacing: .01em; }
 .shop-hero p { color: var(--muted); margin: 0; max-width: 62ch; }
