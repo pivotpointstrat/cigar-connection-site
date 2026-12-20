@@ -48,7 +48,7 @@ function render(cart) {
     </ul>
     <div class="cart-totals">
       <div class="row"><span>Subtotal</span><span>${money(subtotal)}</span></div>
-      <div class="row"><span>Delivery</span><span>Calculated at checkout (Grab fare estimate)</span></div>
+      <div class="row"><span>Delivery</span><span>${money(cfg?.deliveryFee ?? 3)} in Phnom Penh · ${money(cfg?.outsideFee ?? 7)} outside · pick up free</span></div>
       <div class="row total"><span>Total so far</span><span>${money(subtotal)}</span></div>
     </div>
     ${

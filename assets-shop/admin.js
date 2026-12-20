@@ -57,6 +57,7 @@ function orderRow(o) {
     .map((i) => `${i.qty} × ${esc(i.brand)} ${esc(i.name)} <span class="mono">${esc(i.size || '')} · ${esc(i.optionLabel)}</span> — ${money(i.lineTotal)}`)
     .join('<br />');
   const pickup = o.fulfilment === 'pickup';
+  const outside = o.fulfilment === 'outside';
   const pin = !pickup && o.delivery.lat ? `${o.delivery.lat.toFixed(6)}, ${o.delivery.lon.toFixed(6)}` : '';
   const search = `${o.id} ${o.customer.given} ${o.customer.family} ${o.customer.phone}`.toLowerCase();
   return `
@@ -64,7 +65,7 @@ function orderRow(o) {
     <td>
       <strong>${esc(o.id)}</strong><br />
       <span class="mono">${stamp}</span><br />
-      <span class="status-pill" data-s="${esc(o.status)}">${esc(o.status.replace('_', ' '))}</span>${pickup ? ' <span class="tag-low">pick up</span>' : ''}${o.receiptEmailed ? ' <span class="tag-low">receipt sent</span>' : ''}${claimNote}
+      <span class="status-pill" data-s="${esc(o.status)}">${esc(o.status.replace('_', ' '))}</span>${pickup ? ' <span class="tag-low">pick up</span>' : outside ? ' <span class="tag-low">outside Phnom Penh</span>' : ''}${o.receiptEmailed ? ' <span class="tag-low">receipt sent</span>' : ''}${claimNote}
       ${o.note ? `<br /><span class="mono">Note: ${esc(o.note)}</span>` : ''}
       ${o.refund ? `<br /><span class="tag-low">refunded ${hhmm(o.refund.at)}${o.refund.note ? ' · ' + esc(o.refund.note) : ''}</span>` : ''}
     </td>
@@ -72,9 +73,9 @@ function orderRow(o) {
       <a href="tel:${esc(o.customer.phone)}">${esc(o.customer.phone)}</a>${
         o.customer.email ? `<br /><a href="mailto:${esc(o.customer.email)}">${esc(o.customer.email)}</a>` : ''
       }</td>
-    <td>${items}<br /><span class="mono">Subtotal ${money(o.subtotal)} · ${pickup ? 'Pick up' : `Delivery ${money(o.delivery.fee)} (${o.delivery.km} km)`} · <b>Total ${money(o.total)}</b></span></td>
+    <td>${items}<br /><span class="mono">Subtotal ${money(o.subtotal)} · ${pickup ? 'Pick up' : outside ? `Outside Phnom Penh ${money(o.delivery.fee)}` : `Delivery ${money(o.delivery.fee)} (${o.delivery.km} km)`} · <b>Total ${money(o.total)}</b></span></td>
     <td>
-      ${pickup ? '<span class="tag-low">PICK UP AT THE LOUNGE</span><br />' : ''}${esc(o.delivery.address)}
+      ${pickup ? '<span class="tag-low">PICK UP AT THE LOUNGE</span><br />' : outside ? '<span class="tag-low">OUTSIDE PHNOM PENH</span><br />' : ''}${esc(o.delivery.address)}
       ${!pickup && o.delivery.landmark ? `<br /><span class="mono">Landmark: ${esc(o.delivery.landmark)}</span>` : ''}
       ${pickup ? '' : pin ? `<br /><span class="mono" id="pin-${esc(o.id)}">${pin}</span>
                <button class="btn btn--ghost btn--small" data-copy="${pin}">Copy pin</button>

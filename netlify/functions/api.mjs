@@ -44,8 +44,10 @@ const CFG = {
   // The pickup point: the lounge upstairs at Paparazzi, Riverside.
   shopLat: num(process.env.SHOP_LAT, 11.5657),
   shopLon: num(process.env.SHOP_LON, 104.928),
-  baseFee: num(process.env.DELIVERY_BASE_FEE, 1.0),
-  perKm: num(process.env.DELIVERY_PER_KM, 0.3),
+  // Phnom Penh delivery is one flat fee for any address up to maxKm from the
+  // lounge. Outside Phnom Penh is another flat fee, wherever it is going.
+  deliveryFee: num(process.env.DELIVERY_FEE, 3.0),
+  outsideFee: num(process.env.OUTSIDE_FEE, 7.0),
   maxKm: num(process.env.DELIVERY_MAX_KM, 15),
   minOrder: num(process.env.MIN_ORDER, 20),
   currency: process.env.CURRENCY || 'USD',
@@ -146,10 +148,10 @@ async function quote({ address, lat, lon }) {
       ok: false,
       reason: 'outside_area',
       km: money(route.km),
-      message: `That address is ${route.km.toFixed(1)} km away — outside our ${CFG.maxKm} km delivery area. Please call the lounge.`,
+      message: `That address is ${route.km.toFixed(1)} km from the lounge, past our ${CFG.maxKm} km Phnom Penh delivery area. Choose Outside Phnom Penh for flat $${CFG.outsideFee.toFixed(2)}, or call the lounge.`,
     };
   }
-  const fee = money(Math.max(CFG.baseFee, CFG.baseFee + route.km * CFG.perKm));
+  const fee = money(CFG.deliveryFee);
   return {
     ok: true,
     fee,
@@ -157,7 +159,7 @@ async function quote({ address, lat, lon }) {
     minutes: route.minutes,
     lat: point.lat,
     lon: point.lon,
-    note: 'An estimate of the Grab fare from the lounge to your address, worked out from the distance. It is not a live Grab quote, and the driver may charge a little more or less.',
+    note: `Flat $${CFG.deliveryFee.toFixed(2)} delivery in Phnom Penh, for addresses up to ${CFG.maxKm} km from the lounge.`,
   };
 }
 
@@ -260,6 +262,7 @@ function repriceCart(cart, products, holds) {
 
 function telegramText(order) {
   const pickup = order.fulfilment === 'pickup';
+  const outside = order.fulfilment === 'outside';
   const lines = order.items
     .map(
       (i) =>
@@ -267,7 +270,7 @@ function telegramText(order) {
     )
     .join('\n');
   return [
-    `🥃 <b>NEW ORDER ${escHtml(order.id)}</b>${pickup ? ' · PICK UP' : ''}`,
+    `🥃 <b>NEW ORDER ${escHtml(order.id)}</b>${pickup ? ' · PICK UP' : outside ? ' · OUTSIDE PHNOM PENH' : ''}`,
     `${escHtml(order.customer.given)} ${escHtml(order.customer.family)} · ${escHtml(order.customer.phone)}`,
     ``,
     lines,
@@ -275,12 +278,14 @@ function telegramText(order) {
     `Subtotal: $${order.subtotal.toFixed(2)}`,
     pickup
       ? `Pick up at the lounge, no delivery fee`
-      : `Delivery: $${order.delivery.fee.toFixed(2)} (${order.delivery.km} km, ~${order.delivery.minutes} min by Grab)`,
+      : outside
+        ? `Delivery outside Phnom Penh: $${order.delivery.fee.toFixed(2)} flat`
+        : `Delivery in Phnom Penh: $${order.delivery.fee.toFixed(2)} flat (${order.delivery.km} km)`,
     `<b>Total: $${order.total.toFixed(2)}</b>`,
     ``,
     pickup
       ? `🏪 <b>PICK UP AT THE LOUNGE</b>`
-      : `📍 <b>${escHtml(order.delivery.address)}</b>`,
+      : `📍 <b>${escHtml(order.delivery.address)}</b>${outside ? '\nOutside Phnom Penh' : ''}`,
     pickup
       ? ''
       : order.delivery.lat
@@ -344,14 +349,15 @@ function orderLines(order) {
   );
   const out = [...rows, '', `Subtotal: $${order.subtotal.toFixed(2)}`];
   if (order.fulfilment === 'pickup') out.push('Pick up at the lounge: free');
-  else out.push(`Delivery: $${order.delivery.fee.toFixed(2)} (${order.delivery.km} km)`);
+  else if (order.fulfilment === 'outside') out.push(`Delivery outside Phnom Penh: $${order.delivery.fee.toFixed(2)}`);
+  else out.push(`Delivery in Phnom Penh: $${order.delivery.fee.toFixed(2)} (${order.delivery.km} km)`);
   out.push(`Total: $${order.total.toFixed(2)}`);
   return out.join('\n');
 }
 
 function whereText(order) {
   if (order.fulfilment === 'pickup') return `Pick up at: ${order.delivery.address}`;
-  const bits = [`Deliver to: ${order.delivery.address}`];
+  const bits = [`Deliver to${order.fulfilment === 'outside' ? ' (outside Phnom Penh)' : ''}: ${order.delivery.address}`];
   if (order.delivery.landmark) bits.push(`Landmark: ${order.delivery.landmark}`);
   return bits.join('\n');
 }
@@ -395,7 +401,7 @@ function statusEmail(order, status) {
           ``,
           pickup
             ? `We have your payment. The lounge is packing your order and will call you on ${order.customer.phone} when it is ready to collect at ${order.delivery.address}.`
-            : `We have your payment. The lounge is packing your order now and the driver will call you on ${order.customer.phone}.`,
+            : `We have your payment. The lounge is packing your order now and will call you on ${order.customer.phone} to confirm the delivery.`,
           ``,
           `Total paid: $${order.total.toFixed(2)}`,
           signOff(),
@@ -407,11 +413,13 @@ function statusEmail(order, status) {
         text: [
           `Thanks ${who},`,
           ``,
-          `Your order is with the driver.`,
+          order.fulfilment === 'outside' ? `Your order has left the lounge.` : `Your order is with the driver.`,
           order.delivery.km ? `About ${order.delivery.km} km, roughly ${order.delivery.minutes} min by Grab.` : '',
           whereText(order),
           ``,
-          `The driver will call ${order.customer.phone}.`,
+          order.fulfilment === 'outside'
+            ? `The lounge will call ${order.customer.phone} to confirm how it is sent.`
+            : `The driver will call ${order.customer.phone}.`,
           signOff(),
         ].join('\n'),
       };
@@ -663,8 +671,8 @@ export default async (req) => {
         currency: CFG.currency,
         minOrder: CFG.minOrder,
         maxKm: CFG.maxKm,
-        baseFee: CFG.baseFee,
-        perKm: CFG.perKm,
+        deliveryFee: CFG.deliveryFee,
+        outsideFee: CFG.outsideFee,
         payment: {
           configured: !!process.env.KHQR_STATIC_PAYLOAD,
           live: isLivePayload(process.env.KHQR_STATIC_PAYLOAD),
@@ -784,14 +792,14 @@ export default async (req) => {
       const family = String(body.family || '').trim();
       const phone = normalisePhone(body.phone);
       const email = String(body.email || '').trim();
-      const fulfilment = body.fulfilment === 'pickup' ? 'pickup' : 'delivery';
+      const fulfilment = ['pickup', 'outside'].includes(body.fulfilment) ? body.fulfilment : 'delivery';
       const address = String(body.address || '').trim();
       const landmark = String(body.landmark || '').trim();
       const note = String(body.note || '').trim().slice(0, 300);
       if (!given || !family) return json(400, { error: 'Please enter your first and last name.' });
       if (!phoneOk(body.phone)) return json(400, { error: 'Please enter a Cambodian phone number, e.g. 012 345 678.' });
       if (email && !isEmail(email)) return json(400, { error: 'That email address does not look right.' });
-      if (fulfilment === 'delivery' && address.length < 6) return json(400, { error: 'Please enter your delivery address.' });
+      if (fulfilment !== 'pickup' && address.length < 6) return json(400, { error: 'Please enter your delivery address.' });
       if (body.ageConfirmed !== true) return json(400, { error: 'Please confirm you are 18 or older.' });
 
       const cat = await catalogue();
@@ -804,10 +812,14 @@ export default async (req) => {
       }
 
       // Pickup has no fare to quote: the order is collected at the lounge.
+      // Outside Phnom Penh is one flat fee wherever the address is, so there
+      // is no distance to measure and no pin to look up.
       const pickupLabel = process.env.PICKUP_LABEL || 'Cigar Connection, upstairs at Paparazzi, Riverside';
       let q;
       if (fulfilment === 'pickup') {
         q = { ok: true, fee: 0, km: 0, minutes: 0, lat: CFG.shopLat, lon: CFG.shopLon };
+      } else if (fulfilment === 'outside') {
+        q = { ok: true, fee: money(CFG.outsideFee), km: 0, minutes: 0, lat: null, lon: null };
       } else {
         const lat = body.lat == null ? NaN : Number(body.lat);
         const lon = body.lon == null ? NaN : Number(body.lon);
