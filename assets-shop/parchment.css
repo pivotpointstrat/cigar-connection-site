@@ -51,7 +51,7 @@ body.theme-parchment .notice--warn { background: rgba(163, 78, 33, .10); }
 /* Cards: the placeholder gradient is the same two variables, now paper. */
 body.theme-parchment .card-media { background: linear-gradient(150deg, var(--tobacco), var(--charcoal)); }
 body.theme-parchment .card-media .monogram { color: rgba(122, 74, 53, .5); }
-body.theme-parchment .card-sold { background: rgba(43, 32, 24, .58); }
+body.theme-parchment .card-sold { background: rgba(43, 32, 24, .58); color: #f7eedb; }
 
 /* Buttons: dark brown on cream. The brass button of the brochure site would
    read as gold trim on a black page, which is the look we are leaving. */
