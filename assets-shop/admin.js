@@ -36,9 +36,22 @@ function showApp() {
 }
 
 // ── orders ──────────────────────────────────────────────────────────────────
+const hhmm = (iso) => {
+  try {
+    const d = new Date(iso);
+    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  } catch {
+    return '';
+  }
+};
+
 function orderRow(o) {
   const when = new Date(o.createdAt);
   const stamp = `${when.getDate()}/${when.getMonth() + 1} ${String(when.getHours()).padStart(2, '0')}:${String(when.getMinutes()).padStart(2, '0')}`;
+  const claim = o.payment && o.payment.claimed;
+  const claimNote = claim
+    ? `<br /><span class="tag-low">says paid ${hhmm(claim.at)}${claim.reference ? ' · ref ' + esc(claim.reference) : ''}</span>`
+    : '';
   const items = o.items
     .map((i) => `${i.qty} × ${esc(i.brand)} ${esc(i.name)} <span class="mono">${esc(i.size || '')} · ${esc(i.optionLabel)}</span> — ${money(i.lineTotal)}`)
     .join('<br />');
@@ -48,7 +61,7 @@ function orderRow(o) {
     <td>
       <strong>${esc(o.id)}</strong><br />
       <span class="mono">${stamp}</span><br />
-      <span class="status-pill" data-s="${esc(o.status)}">${esc(o.status.replace('_', ' '))}</span>
+      <span class="status-pill" data-s="${esc(o.status)}">${esc(o.status.replace('_', ' '))}</span>${claimNote}
     </td>
     <td>${esc(o.customer.given)} ${esc(o.customer.family)}<br />
       <a href="tel:${esc(o.customer.phone)}">${esc(o.customer.phone)}</a></td>

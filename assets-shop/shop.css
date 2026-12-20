@@ -201,6 +201,14 @@
 .pay-amount strong { font-family: var(--serif); font-size: 38px; color: var(--parchment); }
 .qr-box { background: #fff; padding: 14px; border-radius: var(--radius, 4px); display: grid; place-items: center; margin: 0 auto 14px; width: min(300px, 100%); }
 .qr-box img { width: 100%; height: auto; display: block; }
+.pay-confirm { display: flex; flex-direction: column; gap: 10px; margin: 6px 0 4px; }
+.pay-confirm label { font-size: 12px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
+.pay-confirm input {
+  background: var(--ink); border: 1px solid var(--line); border-radius: var(--radius, 4px);
+  color: var(--cream); padding: 13px 14px; font-size: 16px; font-family: var(--sans);
+  min-height: 48px; width: 100%;
+}
+.pay-confirm .hint { font-size: 12px; color: var(--muted); margin: 0; }
 
 /* ── admin ───────────────────────────────────────────────────────────────── */
 .admin-table { width: 100%; border-collapse: collapse; font-size: 14px; }

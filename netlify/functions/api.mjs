@@ -16,6 +16,15 @@ import { getStore } from '@netlify/blobs';
 
 // ── settings ────────────────────────────────────────────────────────────────
 const num = (v, d) => (Number.isFinite(Number(v)) ? Number(v) : d);
+const escHtml = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const digits = (s) => String(s == null ? '' : s).replace(/\D/g, '');
+const phoneMatches = (stored, given) => {
+  const a = digits(stored);
+  const b = digits(given);
+  if (a.length < 6 || b.length < 6) return false;
+  if (a === b) return true;
+  return a.length >= 8 && b.length >= 8 && (a.endsWith(b) || b.endsWith(a));
+};
 const CFG = {
   // The pickup point: the lounge upstairs at Paparazzi, Riverside.
   shopLat: num(process.env.SHOP_LAT, 11.5657),
@@ -172,11 +181,14 @@ function priceCart(cart, products) {
 
 function telegramText(order) {
   const lines = order.items
-    .map((i) => `• ${i.qty} × ${i.brand} ${i.name} (${i.size}, ${i.optionLabel}) — $${i.lineTotal.toFixed(2)}`)
+    .map(
+      (i) =>
+        `• ${i.qty} × ${escHtml(i.brand)} ${escHtml(i.name)} (${escHtml(i.size)}, ${escHtml(i.optionLabel)}) — $${i.lineTotal.toFixed(2)}`
+    )
     .join('\n');
   return [
-    `🥃 <b>NEW ORDER ${order.id}</b>`,
-    `${order.customer.given} ${order.customer.family} · ${order.customer.phone}`,
+    `🥃 <b>NEW ORDER ${escHtml(order.id)}</b>`,
+    `${escHtml(order.customer.given)} ${escHtml(order.customer.family)} · ${escHtml(order.customer.phone)}`,
     ``,
     lines,
     ``,
@@ -184,11 +196,11 @@ function telegramText(order) {
     `Delivery: $${order.delivery.fee.toFixed(2)} (${order.delivery.km} km, ~${order.delivery.minutes} min by Grab)`,
     `<b>Total: $${order.total.toFixed(2)}</b>`,
     ``,
-    `📍 <b>${order.delivery.address}</b>`,
+    `📍 <b>${escHtml(order.delivery.address)}</b>`,
     order.delivery.lat
       ? `Pin: ${order.delivery.lat.toFixed(6)}, ${order.delivery.lon.toFixed(6)} — drop this pin in GrabMaps`
       : `No pin — use the address above`,
-    order.delivery.landmark ? `Landmark: ${order.delivery.landmark}` : '',
+    order.delivery.landmark ? `Landmark: ${escHtml(order.delivery.landmark)}` : '',
     ``,
     order.payment.configured
       ? `Payment: QR shown to the customer. Mark it paid in the admin once the money lands.`
@@ -198,7 +210,9 @@ function telegramText(order) {
     .join('\n');
 }
 
-async function notifyOwner(order) {
+// One place that talks to Telegram. A failed send is logged, never thrown: the
+// order is already written down and must not be lost because a message failed.
+async function sendTelegram(text) {
   const token = process.env.TELEGRAM_BOT_TOKEN;
   const chat = process.env.TELEGRAM_CHAT_ID;
   if (!token || !chat) return false;
@@ -206,12 +220,58 @@ async function notifyOwner(order) {
     const r = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ chat_id: chat, text: telegramText(order), parse_mode: 'HTML' }),
+      body: JSON.stringify({ chat_id: chat, text, parse_mode: 'HTML' }),
     });
+    if (!r.ok) console.error('telegram send failed', r.status, (await r.text()).slice(0, 200));
     return r.ok;
-  } catch {
+  } catch (err) {
+    console.error('telegram send error', err && err.message);
     return false;
   }
+}
+
+function notifyOwner(order) {
+  return sendTelegram(telegramText(order));
+}
+
+// The customer pressed "I have paid". Nothing is confirmed by this on its own:
+// it wakes the lounge up so someone looks at the bank and marks the order paid.
+function claimText(order) {
+  const c = (order.payment && order.payment.claimed) || {};
+  return [
+    `💰 <b>${escHtml(order.id)}</b> — the customer says they have paid`,
+    `Ref: ${c.reference ? escHtml(c.reference) : 'none given'}`,
+    `${escHtml(order.customer.given)} ${escHtml(order.customer.family)} · ${escHtml(order.customer.phone)}`,
+    `<b>Total: $${order.total.toFixed(2)}</b>`,
+    ``,
+    `Check the bank, then mark it paid in the admin.`,
+  ].join('\n');
+}
+
+// What a customer may see about their own order (never the full record).
+function publicOrder(o) {
+  return {
+    id: o.id,
+    createdAt: o.createdAt,
+    status: o.status,
+    items: (o.items || []).map((i) => ({
+      brand: i.brand,
+      name: i.name,
+      size: i.size,
+      optionLabel: i.optionLabel,
+      qty: i.qty,
+      lineTotal: i.lineTotal,
+    })),
+    subtotal: o.subtotal,
+    delivery: { fee: o.delivery.fee, km: o.delivery.km, minutes: o.delivery.minutes },
+    total: o.total,
+    customer: { given: o.customer.given },
+    ageConfirmed: !!o.ageConfirmed,
+    payment: {
+      configured: !!(o.payment && o.payment.configured),
+      claimed: (o.payment && o.payment.claimed) || null,
+    },
+  };
 }
 
 // ── admin gate ──────────────────────────────────────────────────────────────
@@ -355,6 +415,7 @@ export default async (req) => {
       if (!given || !family) return json(400, { error: 'Please enter your first and last name.' });
       if (phone.replace(/\D/g, '').length < 8) return json(400, { error: 'Please enter a phone number we can reach you on.' });
       if (address.length < 6) return json(400, { error: 'Please enter your delivery address.' });
+      if (body.ageConfirmed !== true) return json(400, { error: 'Please confirm you are 18 or older.' });
 
       const cat = await catalogue();
       const priced = priceCart(body.cart, cat.products);
@@ -374,6 +435,7 @@ export default async (req) => {
         id: orderId(),
         createdAt: new Date().toISOString(),
         status: 'awaiting_payment',
+        ageConfirmed: true,
         customer: { given, family, phone },
         delivery: {
           address,
@@ -396,6 +458,8 @@ export default async (req) => {
       return json(200, {
         order: {
           id: order.id,
+          createdAt: order.createdAt,
+          status: order.status,
           total: order.total,
           subtotal: order.subtotal,
           delivery: { fee: order.delivery.fee, km: order.delivery.km, minutes: order.delivery.minutes },
@@ -404,6 +468,38 @@ export default async (req) => {
         notified,
         payment: order.payment,
       });
+    }
+
+    // The customer's own view of one order, so the confirmation screen can be
+    // restored after a refresh and can follow the status without a login. The
+    // order id alone is not enough: the phone number on the order must match.
+    if (path === 'order' && method === 'GET') {
+      const id = String(url.searchParams.get('id') || '').trim();
+      const phone = String(url.searchParams.get('phone') || '');
+      if (!id || !phone) return json(400, { error: 'An order id and phone number are needed.' });
+      const o = await store.get(`order:${id}`, { type: 'json' }).catch(() => null);
+      if (!o || !phoneMatches(o.customer.phone, phone)) return json(404, { error: 'That order was not found.' });
+      return json(200, { order: publicOrder(o) });
+    }
+
+    // "I have paid". This only notes the claim and wakes the lounge; the order
+    // stays awaiting_payment until someone sees the money and marks it paid.
+    if (path === 'order/paid' && method === 'POST') {
+      const body = await req.json().catch(() => ({}));
+      const id = String(body.id || '').trim();
+      const phone = String(body.phone || '');
+      const reference = String(body.reference || '').trim().slice(0, 60);
+      const o = await store.get(`order:${id}`, { type: 'json' }).catch(() => null);
+      if (!o || !phoneMatches(o.customer.phone, phone)) return json(404, { error: 'That order was not found.' });
+      if (o.status === 'cancelled') return json(409, { error: 'This order was cancelled. Please call the lounge.' });
+      if (o.status !== 'awaiting_payment') return json(200, { ok: true, order: publicOrder(o) });
+      const firstClaim = !(o.payment && o.payment.claimed);
+      o.payment = o.payment || {};
+      o.payment.claimed = { at: new Date().toISOString(), reference };
+      o.updatedAt = o.payment.claimed.at;
+      await store.setJSON(`order:${id}`, o);
+      if (firstClaim) await sendTelegram(claimText(o));
+      return json(200, { ok: true, order: publicOrder(o) });
     }
 
     // ── admin ──

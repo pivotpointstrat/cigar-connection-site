@@ -5,11 +5,17 @@
 //   3. the order is placed (and written down)  →  4. payment is offered.
 // The order is never waiting on a payment step that might fail, and a customer
 // who cannot pay still exists in the admin.
+//
+// After the order is placed the id and phone are kept in sessionStorage, so a
+// refresh or a phone call in between does not lose the confirmation screen, and
+// the screen follows the order's status on its own.
 import { api, cartSubtotal, clearCart, getCart, money, showError, hideError } from './store.js';
 
 const root = document.getElementById('checkout-root');
 const esc = (s) =>
   String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+const LAST_ORDER_KEY = 'cc_last_order';
 
 const state = {
   cfg: null,
@@ -20,8 +26,28 @@ const state = {
   quoting: false,
   placing: false,
   values: {},
-  done: null,
+  done: null, // { order, payment: { configured }, notified }
+  phone: null, // the number given on the order, needed to read it back
+  poll: null,
 };
+
+const paidStatus = (s) => ['paid', 'delivering', 'delivered'].includes(s);
+
+function rememberOrder(id, phone) {
+  try {
+    sessionStorage.setItem(LAST_ORDER_KEY, JSON.stringify({ id, phone }));
+  } catch {
+    /* a browser that blocks sessionStorage still has the screen on page */
+  }
+}
+
+function recalledOrder() {
+  try {
+    return JSON.parse(sessionStorage.getItem(LAST_ORDER_KEY) || 'null');
+  } catch {
+    return null;
+  }
+}
 
 function summaryHtml(extra = '') {
   const subtotal = cartSubtotal(state.cart);
@@ -72,7 +98,7 @@ function formHtml() {
         <label for="phone">Phone number</label>
         <input id="phone" name="phone" type="tel" inputmode="tel" autocomplete="tel"
                placeholder="+855 …" required />
-        <span class="hint">The driver will call this number.</span>
+        <span class="hint">The driver will call this number. It is also how you read this order back.</span>
       </div>
 
       <div class="field">
@@ -104,6 +130,11 @@ function formHtml() {
           : ''
       }
 
+      <div class="field field--check">
+        <label for="age">I confirm I am 18 or older</label>
+        <input id="age" name="age" type="checkbox" required />
+      </div>
+
       <button class="btn btn--wide" type="submit" id="place" ${short > 0 ? 'disabled' : ''}>
         Place order ${state.quote ? '· ' + money(cartSubtotal(state.cart) + state.quote.fee) : ''}
       </button>
@@ -113,30 +144,70 @@ function formHtml() {
   </div>`;
 }
 
+function statusBanner(o) {
+  switch (o.status) {
+    case 'paid':
+      return `<div class="notice" id="status-banner">✅ <strong>Payment received.</strong> The lounge is packing your order now.</div>`;
+    case 'delivering':
+      return `<div class="notice" id="status-banner">🛵 <strong>On its way.</strong> The driver will call the number you gave.</div>`;
+    case 'delivered':
+      return `<div class="notice" id="status-banner">✅ <strong>Delivered.</strong> Thank you for smoking with us.</div>`;
+    case 'cancelled':
+      return `<div class="notice notice--warn" id="status-banner"><strong>This order was cancelled.</strong> Please call the lounge if that is a surprise.</div>`;
+    default:
+      return '';
+  }
+}
+
 function paymentHtml() {
   const o = state.done.order;
   const items = o.items
     .map((i) => `<li><span>${esc(i.qty)} × ${esc(i.brand)} ${esc(i.name)} <span class="sub">${esc(i.size || '')} · ${esc(i.optionLabel)}</span></span><span>${money(i.lineTotal)}</span></li>`)
     .join('');
-  const configured = state.done.payment?.configured;
+  const configured = !!(state.done.payment && state.done.payment.configured);
+  const paid = paidStatus(o.status);
+  const claimed = o.payment && o.payment.claimed;
+  const payee = (state.cfg && state.cfg.payment && state.cfg.payment.payee) || 'Cigar Connection';
+
+  let payBlock = '';
+  if (!paid && o.status !== 'cancelled') {
+    if (configured) {
+      payBlock = `
+        <div class="pay-amount">
+          <span>Enter this exact amount in your banking app</span>
+          <strong>${money(o.total)}</strong>
+        </div>
+        <div class="qr-box" id="qr-box"></div>
+        <p class="hint" style="text-align:center">Scan with the ABA mobile app (or any Bakong app), pay
+          <b>${esc(payee)}</b>, then type the amount ${money(o.total)}.</p>
+        ${
+          claimed
+            ? `<div class="notice" id="paid-notice">
+                 <strong>Thank you.</strong> We have your note${claimed.reference ? ` (ref ${esc(claimed.reference)})` : ''}.
+                 The lounge is checking the transfer; this page updates on its own.
+               </div>`
+            : `<form id="paid-form" class="pay-confirm">
+                 <label for="ref">Transfer reference (optional)</label>
+                 <input id="ref" name="ref" maxlength="60" placeholder="e.g. the last digits of the transfer" />
+                 <button class="btn btn--wide" type="submit" id="paid-btn">I have paid</button>
+                 <p class="hint">Tapping this does not charge you. The lounge checks the transfer and marks the order paid.</p>
+               </form>`
+        }
+      `;
+    } else {
+      payBlock = `<div class="notice notice--warn">
+          <strong>Payment is not connected yet.</strong> Your order is recorded and the lounge
+          will call you on the number you gave to take payment. Nothing has been charged.
+        </div>`;
+    }
+  }
+
   return `
   <div class="checkout-grid">
     <div class="panel">
-      <h2>${configured ? 'Pay by QR' : 'Order received'}</h2>
-      <div class="pay-amount">
-        <span>${configured ? 'Enter this exact amount in your banking app' : 'Amount due'}</span>
-        <strong>${money(o.total)}</strong>
-      </div>
-      ${
-        configured
-          ? `<div class="qr-box" id="qr-box"></div>
-             <p class="hint" style="text-align:center">Scan with the ABA mobile app (or any Bakong app),
-                then type the amount shown above.</p>`
-          : `<div class="notice notice--warn">
-               <strong>Payment is not connected yet.</strong> Your order is recorded and the lounge
-               will call you on the number you gave to take payment. Nothing has been charged.
-             </div>`
-      }
+      <h2>${paid ? 'Paid' : configured ? 'Pay by QR' : 'Order received'}</h2>
+      ${statusBanner(o)}
+      ${payBlock}
       <p style="margin-top:16px"><a class="btn btn--ghost btn--wide" href="shop.html">Back to the humidor</a></p>
     </div>
     <div class="panel">
@@ -154,7 +225,9 @@ function paymentHtml() {
 function render() {
   if (state.done) {
     root.innerHTML = paymentHtml();
-    if (state.done.payment?.configured) drawQr();
+    if (document.getElementById('qr-box')) drawQr();
+    const paidForm = document.getElementById('paid-form');
+    if (paidForm) bindPaidForm(paidForm);
     return;
   }
   if (!state.cart.length) {
@@ -168,6 +241,10 @@ function render() {
     const el = document.getElementById(id);
     if (el && !el.value) el.value = v;
   });
+  if (state.values.age) {
+    const age = document.getElementById('age');
+    if (age) age.checked = true;
+  }
   bindForm();
 }
 
@@ -175,6 +252,7 @@ async function drawQr() {
   try {
     const { payload } = await api('payment');
     const box = document.getElementById('qr-box');
+    if (!box) return;
     // qrcode-generator (vendored, MIT) — typeNumber 0 lets it size itself.
     const qr = window.qrcode(0, 'M');
     qr.addData(payload);
@@ -192,11 +270,68 @@ async function drawQr() {
   }
 }
 
+function bindPaidForm(form) {
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = document.getElementById('paid-btn');
+    const refEl = document.getElementById('ref');
+    btn.disabled = true;
+    btn.textContent = 'Telling the lounge…';
+    try {
+      const res = await api('order/paid', {
+        method: 'POST',
+        body: JSON.stringify({
+          id: state.done.order.id,
+          phone: state.phone,
+          reference: refEl ? refEl.value : '',
+        }),
+      });
+      state.done.order = res.order;
+      render();
+    } catch (err) {
+      alert(err.message);
+      btn.disabled = false;
+      btn.textContent = 'I have paid';
+    }
+  });
+}
+
+// ── following the order ─────────────────────────────────────────────────────
+function orderSignature(o) {
+  return JSON.stringify([o.status, o.payment && o.payment.claimed]);
+}
+
+async function refreshOrder() {
+  if (!state.done || !state.phone) return;
+  const id = state.done.order.id;
+  try {
+    const res = await api(`order?id=${encodeURIComponent(id)}&phone=${encodeURIComponent(state.phone)}`);
+    const changed = orderSignature(res.order) !== orderSignature(state.done.order);
+    state.done.order = res.order;
+    if (!state.done.payment) state.done.payment = { configured: res.order.payment.configured };
+    if (changed) render();
+    if (['delivered', 'cancelled'].includes(res.order.status)) stopPolling();
+  } catch {
+    /* a missed poll is harmless; the next one tries again */
+  }
+}
+
+function startPolling() {
+  stopPolling();
+  state.poll = setInterval(refreshOrder, 12000);
+}
+
+function stopPolling() {
+  if (state.poll) clearInterval(state.poll);
+  state.poll = null;
+}
+
 function bindForm() {
   const form = document.getElementById('details-form');
   const address = document.getElementById('address');
   const errEl = document.getElementById('form-error');
   const pinEl = document.getElementById('pin-value');
+  const ageEl = document.getElementById('age');
 
   document.getElementById('use-location').addEventListener('click', () => {
     if (!navigator.geolocation) {
@@ -232,6 +367,7 @@ function bindForm() {
     const el = document.getElementById(id);
     el.addEventListener('input', () => { state.values[id] = el.value; });
   });
+  ageEl.addEventListener('change', () => { state.values.age = ageEl.checked; });
 
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -244,6 +380,7 @@ function bindForm() {
     if (!given || !family) return showError(errEl, 'Please enter your first and last name.');
     if (phone.replace(/\D/g, '').length < 8) return showError(errEl, 'Please enter a phone number we can reach you on.');
     if (addr.length < 6) return showError(errEl, 'Please enter your delivery address.');
+    if (!ageEl.checked) return showError(errEl, 'Please confirm you are 18 or older.');
 
     const btn = document.getElementById('place');
     btn.disabled = true;
@@ -259,13 +396,17 @@ function bindForm() {
           landmark,
           lat: state.pin?.lat,
           lon: state.pin?.lon,
+          ageConfirmed: true,
           cart: state.cart.map((l) => ({ id: l.id, qty: l.qty, option: l.option })),
         }),
       });
       state.done = res;
+      state.phone = phone;
+      rememberOrder(res.order.id, phone);
       clearCart();
       window.scrollTo({ top: 0, behavior: 'smooth' });
       render();
+      startPolling();
     } catch (err) {
       btn.disabled = false;
       btn.textContent = 'Place order';
@@ -312,6 +453,21 @@ async function quoteFee() {
     state.cfg = await api('config');
   } catch {
     state.cfg = { minOrder: 20 };
+  }
+  // A refreshed or reopened tab with an empty cart: if there is an order from
+  // this session, bring its confirmation screen back.
+  const last = recalledOrder();
+  if (!state.cart.length && last && last.id && last.phone) {
+    try {
+      const res = await api(`order?id=${encodeURIComponent(last.id)}&phone=${encodeURIComponent(last.phone)}`);
+      state.done = { order: res.order, payment: { configured: res.order.payment.configured } };
+      state.phone = last.phone;
+      render();
+      if (!['delivered', 'cancelled'].includes(res.order.status)) startPolling();
+      return;
+    } catch {
+      /* the order is gone or the phone no longer matches: show the normal page */
+    }
   }
   render();
 })();
