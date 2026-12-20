@@ -504,7 +504,7 @@ async function loadSettings() {
     $('s-open').value = s.openHour;
     $('s-close').value = s.closeHour;
     $('open-state').innerHTML = st.isOpen
-      ? `<div class="notice">Open now. Taking orders until ${String(s.closeHour).padStart(2, '0')}:00.</div>`
+      ? `<div class="notice">Open now. Taking orders until ${s.closeHour >= 24 ? 'midnight' : String(s.closeHour).padStart(2, '0') + ':00'}.</div>`
       : `<div class="notice notice--warn">${esc(st.message || 'Not taking orders right now.')}</div>`;
   } catch (err) {
     if (err.status === 401) return showLogin();
