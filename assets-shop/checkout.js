@@ -172,7 +172,14 @@ function paymentHtml() {
   let payBlock = '';
   if (!paid && o.status !== 'cancelled') {
     if (configured) {
+      const live = !(state.cfg && state.cfg.payment && state.cfg.payment.live === false);
       payBlock = `
+        ${
+          live
+            ? ''
+            : `<div class="notice notice--warn" id="placeholder-note"><strong>Placeholder QR.</strong>
+                 This is a test code, not a live payment code yet. Do not send money.</div>`
+        }
         <div class="pay-amount">
           <span>Enter this exact amount in your banking app</span>
           <strong>${money(o.total)}</strong>

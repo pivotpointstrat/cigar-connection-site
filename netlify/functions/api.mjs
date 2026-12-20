@@ -18,6 +18,9 @@ import { getStore } from '@netlify/blobs';
 const num = (v, d) => (Number.isFinite(Number(v)) ? Number(v) : d);
 const escHtml = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const digits = (s) => String(s == null ? '' : s).replace(/\D/g, '');
+// A placeholder payload is set on purpose so the QR screen can be tested before
+// the lounge's real KHQR exists. It must never read as a live payment code.
+const isLivePayload = (p) => !!p && !/placeholder|not[-_ ]?live|dummy/i.test(String(p));
 const phoneMatches = (stored, given) => {
   const a = digits(stored);
   const b = digits(given);
@@ -216,20 +219,27 @@ function telegramText(order) {
 // order is already written down and must not be lost because a message failed.
 async function sendTelegram(text) {
   const token = process.env.TELEGRAM_BOT_TOKEN;
-  const chat = process.env.TELEGRAM_CHAT_ID;
-  if (!token || !chat) return false;
-  try {
-    const r = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ chat_id: chat, text, parse_mode: 'HTML' }),
-    });
-    if (!r.ok) console.error('telegram send failed', r.status, (await r.text()).slice(0, 200));
-    return r.ok;
-  } catch (err) {
-    console.error('telegram send error', err && err.message);
-    return false;
+  // One or more chats: a person and a group, separated by commas.
+  const chats = String(process.env.TELEGRAM_CHAT_ID || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (!token || !chats.length) return false;
+  let sent = false;
+  for (const chat of chats) {
+    try {
+      const r = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ chat_id: chat, text, parse_mode: 'HTML' }),
+      });
+      if (!r.ok) console.error('telegram send failed', chat, r.status, (await r.text()).slice(0, 200));
+      sent = sent || r.ok;
+    } catch (err) {
+      console.error('telegram send error', chat, err && err.message);
+    }
   }
+  return sent;
 }
 
 function notifyOwner(order) {
@@ -335,6 +345,7 @@ export default async (req) => {
         perKm: CFG.perKm,
         payment: {
           configured: !!process.env.KHQR_STATIC_PAYLOAD,
+          live: isLivePayload(process.env.KHQR_STATIC_PAYLOAD),
           payee: process.env.KHQR_PAYEE_NAME || 'Cigar Connection',
         },
         pickup: {
@@ -355,6 +366,7 @@ export default async (req) => {
         payload,
         payee: process.env.KHQR_PAYEE_NAME || 'Cigar Connection',
         currency: CFG.currency,
+        live: isLivePayload(payload),
       });
     }
 
