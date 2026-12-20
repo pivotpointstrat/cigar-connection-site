@@ -60,7 +60,9 @@ async function catalogue() {
   // falling back to the seed there would put 131 fake cigars back on the shop.
   if (saved && Array.isArray(saved.products)) return saved;
   const { default: seed } = await import('../../data/cigars.mjs');
-  return seed;
+  // A copy, not the module object: an admin adjust or an order deduction
+  // edits the records in place, and the seed must stay as written on disk.
+  return structuredClone(seed);
 }
 
 // ── delivery fee ────────────────────────────────────────────────────────────
