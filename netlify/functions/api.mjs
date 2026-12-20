@@ -28,6 +28,18 @@ const phoneMatches = (stored, given) => {
   if (a === b) return true;
   return a.length >= 8 && b.length >= 8 && (a.endsWith(b) || b.endsWith(a));
 };
+// Cambodian numbers arrive as 012 345 678, +855 12 345 678 or 85512345678.
+// They are stored in one shape, +855XXXXXXXX, so a customer matches their own
+// order whichever way they typed it.
+const normalisePhone = (raw) => {
+  let d = digits(raw);
+  if (!d) return '';
+  if (d.startsWith('855') && d.length > 9) d = d.slice(3);
+  else if (d.startsWith('0')) d = d.slice(1);
+  return `+855${d}`;
+};
+const phoneOk = (raw) => /^\+855\d{8,9}$/.test(normalisePhone(raw));
+
 const CFG = {
   // The pickup point: the lounge upstairs at Paparazzi, Riverside.
   shopLat: num(process.env.SHOP_LAT, 11.5657),
@@ -37,6 +49,13 @@ const CFG = {
   maxKm: num(process.env.DELIVERY_MAX_KM, 15),
   minOrder: num(process.env.MIN_ORDER, 20),
   currency: process.env.CURRENCY || 'USD',
+  // How long an unpaid order holds its cigars, and the opening hours when no
+  // setting has been saved in the admin yet (Phnom Penh time). The site's
+  // structured data says the lounge keeps 11:00 to 23:00 Monday to Saturday.
+  holdMinutes: num(process.env.HOLD_MINUTES, 30),
+  orderRateMax: num(process.env.ORDER_RATE_MAX, 10),
+  openHour: num(process.env.OPEN_HOUR, 11),
+  closeHour: num(process.env.CLOSE_HOUR, 23),
 };
 
 const STORE = 'cc-shop';
@@ -138,7 +157,7 @@ async function quote({ address, lat, lon }) {
     minutes: route.minutes,
     lat: point.lat,
     lon: point.lon,
-    note: 'Estimate of the Grab fare from the lounge to your address, not a live Grab quote.',
+    note: 'An estimate of the Grab fare from the lounge to your address, worked out from the distance. It is not a live Grab quote, and the driver may charge a little more or less.',
   };
 }
 
@@ -152,7 +171,7 @@ function orderId() {
 
 // Re-price the cart from the catalogue. Anything unknown is refused rather than
 // guessed, and a line for a sold-out cigar is refused too.
-function priceCart(cart, products) {
+function priceCart(cart, products, holds) {
   const byId = new Map(products.map((p) => [String(p.id), p]));
   const items = [];
   for (const line of Array.isArray(cart) ? cart : []) {
@@ -163,7 +182,9 @@ function priceCart(cart, products) {
     const unit = line.option === 'box' && p.box_price ? Number(p.box_price) : Number(p.price);
     const isBox = line.option === 'box' && !!p.box_price;
     const perCigar = isBox ? Math.round((unit / (p.box_of || 25)) * 100) / 100 : unit;
-    const available = isBox ? Math.floor(Number(p.stock || 0) / (p.box_of || 25)) : Number(p.stock || 0);
+    // Cigars held by other unpaid orders are not available to this one.
+    const onHand = Math.max(0, Number(p.stock || 0) - heldCigars(holds, p));
+    const available = isBox ? Math.floor(onHand / (p.box_of || 25)) : onHand;
     if (available < qty) {
       return { error: `${p.brand} ${p.name} — only ${available} left in the humidor.` };
     }
@@ -188,7 +209,7 @@ function priceCart(cart, products) {
 // The same re-pricing, but forgiving: what the cart page asks for. Lines that
 // cannot be fulfilled are dropped (and said so), quantities are cut to the stock
 // on hand, and every price is today's price from the catalogue.
-function repriceCart(cart, products) {
+function repriceCart(cart, products, holds) {
   const byId = new Map(products.map((p) => [String(p.id), p]));
   const lines = [];
   const removed = [];
@@ -206,7 +227,8 @@ function repriceCart(cart, products) {
     }
     const isBox = option === 'box' && !!p.box_price;
     const unit = isBox ? Number(p.box_price) : Number(p.price);
-    const onHand = isBox ? Math.floor(Number(p.stock || 0) / (p.box_of || 25)) : Number(p.stock || 0);
+    const left = Math.max(0, Number(p.stock || 0) - heldCigars(holds, p));
+    const onHand = isBox ? Math.floor(left / (p.box_of || 25)) : left;
     if (onHand <= 0) {
       removed.push({ id, option });
       notes.push(`${label} is sold out and was taken out of your cart.`);
@@ -265,6 +287,7 @@ function telegramText(order) {
         ? `Pin: ${order.delivery.lat.toFixed(6)}, ${order.delivery.lon.toFixed(6)} — drop this pin in GrabMaps`
         : `No pin — use the address above`,
     !pickup && order.delivery.landmark ? `Landmark: ${escHtml(order.delivery.landmark)}` : '',
+    order.note ? `📝 ${escHtml(order.note)}` : '',
     ``,
     order.payment.configured
       ? `Payment: QR shown to the customer. Mark it paid in the admin once the money lands.`
@@ -415,6 +438,12 @@ function statusEmail(order, status) {
           signOff(),
         ].join('\n'),
       };
+    case 'refunded': {
+      const bits = [`Thanks ${who},`, ``, `We have sent the money for order ${order.id} back to you.`];
+      if (order.refund && order.refund.note) bits.push(``, `Note from the lounge: ${order.refund.note}`);
+      bits.push(``, `If it has not arrived within a few days, call the lounge on ${LOUNGE_PHONE} and quote ${order.id}.`, signOff());
+      return { subject: `Your order ${order.id} was refunded`, text: bits.join('\n') };
+    }
     default:
       return null;
   }
@@ -527,6 +556,99 @@ async function moveStockForOrder(order, sign) {
   }
 }
 
+// ── shop state ──────────────────────────────────────────────────────────────
+// Whether orders are being taken right now: a pause switch the lounge can flip,
+// inside the hours the shop keeps (Phnom Penh time).
+async function getSettings() {
+  const s = (await shopStore().get('settings', { type: 'json' }).catch(() => null)) || {};
+  return {
+    paused: !!s.paused,
+    openHour: num(s.openHour, CFG.openHour),
+    closeHour: num(s.closeHour, CFG.closeHour),
+  };
+}
+
+function phnomHour() {
+  const h = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Phnom_Penh', hour: 'numeric', hour12: false }).format(new Date());
+  return Number(h) % 24;
+}
+
+function openState(s) {
+  const hh = (n) => `${String(n).padStart(2, '0')}:00`;
+  const hour = phnomHour();
+  const inHours = hour >= Number(s.openHour) && hour < Number(s.closeHour);
+  const isOpen = !s.paused && inHours;
+  return {
+    isOpen,
+    paused: !!s.paused,
+    openHour: Number(s.openHour),
+    closeHour: Number(s.closeHour),
+    hours: `${hh(s.openHour)} - ${hh(s.closeHour)}`,
+    message: s.paused
+      ? 'The shop is paused right now. Please come back a little later or call the lounge.'
+      : inHours
+        ? ''
+        : `The shop takes orders from ${hh(s.openHour)} to ${hh(s.closeHour)} Phnom Penh time. Please order again after ${hh(s.openHour)}.`,
+  };
+}
+
+// Stock is only moved when the money lands, so an order still waiting for
+// payment holds its cigars for a while: otherwise two customers could both pay
+// for the last one. A hold older than CFG.holdMinutes stops counting.
+async function activeHolds() {
+  const holds = new Map();
+  const cutoff = Date.now() - CFG.holdMinutes * 60 * 1000;
+  const list = await shopStore().list({ prefix: 'order:' });
+  for (const blob of list.blobs || []) {
+    const o = await shopStore().get(blob.key, { type: 'json' }).catch(() => null);
+    if (!o || o.status !== 'awaiting_payment') continue;
+    if (new Date(o.createdAt).getTime() < cutoff) continue;
+    for (const i of o.items || []) {
+      const key = `${String(i.id)}::${i.option === 'box' ? 'box' : 'single'}`;
+      holds.set(key, (holds.get(key) || 0) + Number(i.qty || 0));
+    }
+  }
+  return holds;
+}
+
+// A box holds box_of cigars, so holds are counted in singles either way.
+function heldCigars(holds, p) {
+  if (!holds) return 0;
+  const singles = holds.get(`${String(p.id)}::single`) || 0;
+  const boxes = holds.get(`${String(p.id)}::box`) || 0;
+  return singles + boxes * (Number(p.box_of) || 25);
+}
+
+// Ten new orders from one connection in ten minutes: enough for a household,
+// enough to stop a script filling the admin with made up orders.
+function clientIp(req) {
+  const h = req.headers.get('x-nf-client-connection-ip') || req.headers.get('x-forwarded-for') || '';
+  return String(h).split(',')[0].trim() || 'unknown';
+}
+
+async function overRate(req) {
+  const bucket = Math.floor(Date.now() / (10 * 60 * 1000));
+  const key = `rl:${clientIp(req)}:${bucket}`;
+  const cur = (await shopStore().get(key, { type: 'json' }).catch(() => null)) || { n: 0 };
+  cur.n = Number(cur.n || 0) + 1;
+  await shopStore().setJSON(key, cur);
+  return cur.n > CFG.orderRateMax;
+}
+
+// The shape of an order as the browser sees it after placing it.
+function orderResponse(o) {
+  return {
+    id: o.id,
+    createdAt: o.createdAt,
+    status: o.status,
+    fulfilment: o.fulfilment || 'delivery',
+    total: o.total,
+    subtotal: o.subtotal,
+    delivery: { fee: o.delivery.fee, km: o.delivery.km, minutes: o.delivery.minutes },
+    items: (o.items || []).map((i) => ({ brand: i.brand, name: i.name, size: i.size, optionLabel: i.optionLabel, qty: i.qty, lineTotal: i.lineTotal })),
+  };
+}
+
 // ── routes ──────────────────────────────────────────────────────────────────
 export default async (req) => {
   const url = new URL(req.url);
@@ -553,6 +675,7 @@ export default async (req) => {
           lat: CFG.shopLat,
           lon: CFG.shopLon,
         },
+        open: openState(await getSettings()),
       });
     }
 
@@ -625,26 +748,54 @@ export default async (req) => {
     if (path === 'cart' && method === 'POST') {
       const body = await req.json().catch(() => ({}));
       const cat = await catalogue();
-      return json(200, repriceCart(body.cart, cat.products));
+      return json(200, repriceCart(body.cart, cat.products, await activeHolds()));
     }
 
     if (path === 'checkout' && method === 'POST') {
       const body = await req.json().catch(() => ({}));
+
+      // A double tap on "Place order" must not make two orders: the browser
+      // sends a key with the form, and the same key answers with the same order.
+      const idemKey = String(body.idemKey || '').trim().slice(0, 64);
+      if (idemKey) {
+        const seen = await store.get(`idem:${idemKey}`, { type: 'json' }).catch(() => null);
+        if (seen && seen.id) {
+          const existing = await store.get(`order:${seen.id}`, { type: 'json' }).catch(() => null);
+          if (existing) {
+            return json(200, {
+              order: orderResponse(existing),
+              notified: false,
+              receiptEmailed: !!existing.receiptEmailed,
+              payment: existing.payment,
+              duplicate: true,
+            });
+          }
+        }
+      }
+
+      if (await overRate(req)) {
+        return json(429, { error: 'Too many orders from this connection just now. Please call the lounge.' });
+      }
+
+      const open = openState(await getSettings());
+      if (!open.isOpen) return json(409, { error: open.message, closed: true });
+
       const given = String(body.given || '').trim();
       const family = String(body.family || '').trim();
-      const phone = String(body.phone || '').replace(/[^\d+]/g, '');
+      const phone = normalisePhone(body.phone);
       const email = String(body.email || '').trim();
       const fulfilment = body.fulfilment === 'pickup' ? 'pickup' : 'delivery';
       const address = String(body.address || '').trim();
       const landmark = String(body.landmark || '').trim();
+      const note = String(body.note || '').trim().slice(0, 300);
       if (!given || !family) return json(400, { error: 'Please enter your first and last name.' });
-      if (phone.replace(/\D/g, '').length < 8) return json(400, { error: 'Please enter a phone number we can reach you on.' });
+      if (!phoneOk(body.phone)) return json(400, { error: 'Please enter a Cambodian phone number, e.g. 012 345 678.' });
       if (email && !isEmail(email)) return json(400, { error: 'That email address does not look right.' });
       if (fulfilment === 'delivery' && address.length < 6) return json(400, { error: 'Please enter your delivery address.' });
       if (body.ageConfirmed !== true) return json(400, { error: 'Please confirm you are 18 or older.' });
 
       const cat = await catalogue();
-      const priced = priceCart(body.cart, cat.products);
+      const priced = priceCart(body.cart, cat.products, await activeHolds());
       if (priced.error) return json(400, { error: priced.error });
       if (priced.subtotal < CFG.minOrder) {
         return json(400, {
@@ -671,6 +822,7 @@ export default async (req) => {
         fulfilment,
         ageConfirmed: true,
         customer: { given, family, phone, email },
+        note,
         delivery:
           fulfilment === 'pickup'
             ? { address: pickupLabel, landmark, lat: CFG.shopLat, lon: CFG.shopLon, km: 0, minutes: 0, fee: 0 }
@@ -682,6 +834,7 @@ export default async (req) => {
       };
 
       await store.setJSON(`order:${order.id}`, order);
+      if (idemKey) await store.setJSON(`idem:${idemKey}`, { id: order.id, at: order.createdAt });
       const notified = await notifyOwner(order);
 
       // The receipt goes out only if the customer gave an address, and a bounce
@@ -697,16 +850,7 @@ export default async (req) => {
       }
 
       return json(200, {
-        order: {
-          id: order.id,
-          createdAt: order.createdAt,
-          status: order.status,
-          fulfilment: order.fulfilment,
-          total: order.total,
-          subtotal: order.subtotal,
-          delivery: { fee: order.delivery.fee, km: order.delivery.km, minutes: order.delivery.minutes },
-          items: order.items.map((i) => ({ brand: i.brand, name: i.name, size: i.size, optionLabel: i.optionLabel, qty: i.qty, lineTotal: i.lineTotal })),
-        },
+        order: orderResponse(order),
         notified,
         receiptEmailed,
         payment: order.payment,
@@ -781,17 +925,20 @@ export default async (req) => {
       const body = await req.json().catch(() => ({}));
       const id = String(body.id || '');
       const status = String(body.status || '');
-      const allowed = ['awaiting_payment', 'paid', 'delivering', 'delivered', 'cancelled'];
+      const allowed = ['awaiting_payment', 'paid', 'delivering', 'delivered', 'cancelled', 'refunded'];
       if (!allowed.includes(status)) return json(400, { error: 'Unknown status.' });
       const order = await store.get(`order:${id}`, { type: 'json' }).catch(() => null);
       if (!order) return json(404, { error: 'Order not found.' });
       const before = order.status;
       order.status = status;
       order.updatedAt = new Date().toISOString();
+      if (status === 'refunded') {
+        order.refund = { at: order.updatedAt, note: String(body.note || '').trim().slice(0, 200) };
+      }
       if (status === 'paid' && !order.stockDeducted) {
         await moveStockForOrder(order, -1);
         order.stockDeducted = true;
-      } else if (status !== 'paid' && order.stockDeducted && (status === 'cancelled' || status === 'awaiting_payment')) {
+      } else if (status !== 'paid' && order.stockDeducted && ['cancelled', 'awaiting_payment', 'refunded'].includes(status)) {
         await moveStockForOrder(order, 1);
         order.stockDeducted = false;
       }
@@ -804,6 +951,24 @@ export default async (req) => {
         emailed = await sendEmail(order.customer.email, mail.subject, mail.text);
       }
       return json(200, { ok: true, order, emailed });
+    }
+
+    // The shop's own switches: pause orders, and the hours it takes them.
+    if (path === 'admin/settings' && method === 'GET') {
+      const s = await getSettings();
+      return json(200, { settings: s, state: openState(s) });
+    }
+
+    if (path === 'admin/settings' && method === 'POST') {
+      const body = await req.json().catch(() => ({}));
+      const openHour = Math.round(Number(body.openHour));
+      const closeHour = Math.round(Number(body.closeHour));
+      if (!(openHour >= 0 && openHour <= 23) || !(closeHour >= 1 && closeHour <= 24)) {
+        return json(400, { error: 'Hours must be whole hours, 0 to 24.' });
+      }
+      const settings = { paused: !!body.paused, openHour, closeHour };
+      await store.setJSON('settings', settings);
+      return json(200, { ok: true, settings, state: openState(settings) });
     }
 
     // The humidor as the admin sees it — hidden rows included, so a cigar that

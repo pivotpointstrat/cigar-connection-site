@@ -35,6 +35,7 @@
       <div class="tabs" role="tablist">
         <button role="tab" id="tab-orders" aria-selected="true">Orders <span data-order-count></span></button>
         <button role="tab" id="tab-catalogue" aria-selected="false">The humidor</button>
+        <button role="tab" id="tab-settings" aria-selected="false">Shop hours</button>
       </div>
       <div id="pay-warning"></div>
       <div id="view-orders"></div>
@@ -110,6 +111,34 @@
         </form>
 
         <div id="hum-table"></div>
+      </div>
+
+      <div id="view-settings" hidden>
+        <div class="panel" style="max-width:620px">
+          <h2>Taking orders</h2>
+          <div id="open-state"></div>
+
+          <div class="field field--check">
+            <label for="s-paused">Pause online orders</label>
+            <input id="s-paused" type="checkbox" />
+          </div>
+
+          <div class="field--row">
+            <div class="field">
+              <label for="s-open">Opens (hour, 0-23)</label>
+              <input id="s-open" inputmode="numeric" />
+            </div>
+            <div class="field">
+              <label for="s-close">Closes (hour, 1-24)</label>
+              <input id="s-close" inputmode="numeric" />
+            </div>
+          </div>
+          <p class="hint" style="color:var(--muted)">Hours are Phnom Penh time. Outside them, and while paused, the checkout says the shop is closed and takes no order.</p>
+
+          <div class="form-actions">
+            <button class="btn" type="button" id="s-save">Save</button>
+          </div>
+        </div>
       </div>
     </div>
   </main>

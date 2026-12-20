@@ -28,6 +28,7 @@ const state = {
   values: {},
   fulfilment: 'delivery', // 'delivery' by Grab, or 'pickup' at the lounge
   notes: [], // what the last re-price changed, said plainly to the customer
+  idem: null, // one key per placed order, so a double tap cannot make two
   done: null, // { order, payment: { configured }, notified }
   phone: null, // the number given on the order, needed to read it back
   poll: null,
@@ -69,7 +70,7 @@ function summaryHtml(extra = '') {
           .join('')}
       </ul>
       <div class="summary-line"><span>Subtotal</span><span>${money(subtotal)}</span></div>
-      <div class="summary-line"><span>${pickup ? 'Pick up at the lounge' : `Delivery${state.quote ? ` <span class="mono">${state.quote.km} km · ~${state.quote.minutes} min</span>` : ''}`}</span>
+      <div class="summary-line"><span>${pickup ? 'Pick up at the lounge' : `Delivery (estimate)${state.quote ? ` <span class="mono">${state.quote.km} km · ~${state.quote.minutes} min</span>` : ''}`}</span>
         <span>${pickup ? 'Free' : fee == null ? 'Told when we know your address' : money(fee)}</span></div>
       <div class="summary-line total"><span>Total</span><span>${money(total)}</span></div>
       ${!pickup && state.quote ? `<p class="hint" style="font-size:12px;color:var(--muted)">${esc(state.quote.note || '')}</p>` : ''}
@@ -109,14 +110,19 @@ function formHtml() {
       <div class="field">
         <label for="phone">Phone number</label>
         <input id="phone" name="phone" type="tel" inputmode="tel" autocomplete="tel"
-               placeholder="+855 …" required />
-        <span class="hint">The driver will call this number. It is also how you read this order back.</span>
+               placeholder="012 345 678" required />
+        <span class="hint">A Cambodian number, 012 345 678 or +855 12 345 678. The driver will call it, and it is how you read this order back.</span>
       </div>
 
       <div class="field">
         <label for="email">Email (optional)</label>
         <input id="email" name="email" type="email" inputmode="email" autocomplete="email" placeholder="you@example.com" />
         <span class="hint">We email your receipt, then tell you when the payment lands and when the order is on its way.</span>
+      </div>
+
+      <div class="field">
+        <label for="note">Note for the lounge (optional)</label>
+        <textarea id="note" name="note" maxlength="300" rows="2" placeholder="e.g. call when you are at the gate, leave with the guard, a gift, cutter and lighter please"></textarea>
       </div>
 
       <div class="field">
@@ -188,6 +194,8 @@ function statusBanner(o) {
       return `<div class="notice" id="status-banner">🛵 <strong>On its way.</strong> The driver will call the number you gave.</div>`;
     case 'delivered':
       return `<div class="notice" id="status-banner">✅ <strong>Delivered.</strong> Thank you for smoking with us.</div>`;
+    case 'refunded':
+      return `<div class="notice" id="status-banner">↩️ <strong>Refunded.</strong> The lounge has sent your money back. Call them if it has not arrived in a few days.</div>`;
     case 'cancelled':
       return `<div class="notice notice--warn" id="status-banner"><strong>This order was cancelled.</strong> Please call the lounge if that is a surprise.</div>`;
     default:
@@ -257,7 +265,7 @@ function paymentHtml() {
       <h2>Order ${esc(o.id)}</h2>
       <ul class="summary-items">${items}</ul>
       <div class="summary-line"><span>Subtotal</span><span>${money(o.subtotal)}</span></div>
-      <div class="summary-line"><span>${o.fulfilment === 'pickup' ? 'Pick up at the lounge' : `Delivery <span class="mono">${o.delivery.km} km · ~${o.delivery.minutes} min</span>`}</span><span>${o.fulfilment === 'pickup' ? 'Free' : money(o.delivery.fee)}</span></div>
+      <div class="summary-line"><span>${o.fulfilment === 'pickup' ? 'Pick up at the lounge' : `Delivery (estimate) <span class="mono">${o.delivery.km} km · ~${o.delivery.minutes} min</span>`}</span><span>${o.fulfilment === 'pickup' ? 'Free' : money(o.delivery.fee)}</span></div>
       <div class="summary-line total"><span>Total</span><span>${money(o.total)}</span></div>
       <p class="hint" style="margin-top:14px">Keep this number: <b>${esc(o.id)}</b>.
         ${state.done.notified === false ? 'The lounge has not been messaged automatically — please call if you have not heard back shortly.' : 'The lounge has been notified.'}</p>
@@ -286,6 +294,18 @@ function render() {
   if (!state.cart.length) {
     root.innerHTML = `<div class="cart-empty"><p>Your cart is empty.</p>
       <p><a class="btn" href="shop.html">Browse the humidor</a></p></div>`;
+    return;
+  }
+  // The lounge can pause the shop, and the shop keeps hours. Say so plainly
+  // rather than letting the customer fill in a form the server will refuse.
+  if (state.cfg && state.cfg.open && state.cfg.open.isOpen === false) {
+    root.innerHTML = `
+      <div class="panel" id="closed-panel">
+        <h2>The shop is not taking orders right now</h2>
+        <div class="notice notice--warn">${esc(state.cfg.open.message || 'Please come back a little later.')}</div>
+        <p class="hint">${state.cfg.open.paused ? 'The lounge has paused online orders.' : `Opening hours: ${esc(state.cfg.open.hours)} Phnom Penh time.`}</p>
+        <p style="margin-top:16px"><a class="btn btn--ghost" href="shop.html">Back to the humidor</a></p>
+      </div>`;
     return;
   }
   root.innerHTML = formHtml();
@@ -363,7 +383,7 @@ async function refreshOrder() {
     state.done.order = res.order;
     if (!state.done.payment) state.done.payment = { configured: res.order.payment.configured };
     if (changed) render();
-    if (['delivered', 'cancelled'].includes(res.order.status)) stopPolling();
+    if (['delivered', 'cancelled', 'refunded'].includes(res.order.status)) stopPolling();
   } catch {
     /* a missed poll is harmless; the next one tries again */
   }
@@ -428,7 +448,7 @@ function bindForm() {
     });
   }
 
-  ['given','family','phone','email','address','landmark'].forEach((id) => {
+  ['given','family','phone','email','address','landmark','note'].forEach((id) => {
     const el = document.getElementById(id);
     if (el) el.addEventListener('input', () => { state.values[id] = el.value; });
   });
@@ -437,10 +457,12 @@ function bindForm() {
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     hideError(errEl);
+    if (state.placing) return;
     const given = document.getElementById('given').value.trim();
     const family = document.getElementById('family').value.trim();
     const phone = document.getElementById('phone').value.trim();
     const email = (document.getElementById('email')?.value || '').trim();
+    const note = (document.getElementById('note')?.value || '').trim();
     const pickup = state.fulfilment === 'pickup';
     const addr = address ? address.value.trim() : '';
     const landmarkEl = document.getElementById('landmark');
@@ -452,6 +474,10 @@ function bindForm() {
     if (!ageEl.checked) return showError(errEl, 'Please confirm you are 18 or older.');
 
     const btn = document.getElementById('place');
+    state.placing = true;
+    // One key per placed order: a double tap sends the same key twice and the
+    // server answers with the first order rather than making a second.
+    state.idem = state.idem || `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
     btn.disabled = true;
     btn.textContent = 'Placing your order…';
     try {
@@ -462,6 +488,8 @@ function bindForm() {
           family,
           phone,
           email,
+          note,
+          idemKey: state.idem,
           fulfilment: state.fulfilment,
           address: addr,
           landmark,
@@ -471,6 +499,8 @@ function bindForm() {
           cart: state.cart.map((l) => ({ id: l.id, qty: l.qty, option: l.option })),
         }),
       });
+      state.placing = false;
+      state.idem = null;
       state.done = res;
       state.phone = phone;
       state.email = email || null;
@@ -480,6 +510,7 @@ function bindForm() {
       render();
       startPolling();
     } catch (err) {
+      state.placing = false;
       btn.disabled = false;
       btn.textContent = placeLabel();
       showError(errEl, err.message || 'The order could not be placed.');
@@ -552,7 +583,7 @@ async function quoteFee() {
       state.done = { order: res.order, payment: { configured: res.order.payment.configured } };
       state.phone = last.phone;
       render();
-      if (!['delivered', 'cancelled'].includes(res.order.status)) startPolling();
+      if (!['delivered', 'cancelled', 'refunded'].includes(res.order.status)) startPolling();
       return;
     } catch {
       /* the order is gone or the phone no longer matches: show the normal page */

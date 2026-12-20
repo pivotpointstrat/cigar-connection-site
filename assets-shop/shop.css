@@ -271,3 +271,7 @@
   cursor: pointer;
 }
 .fulfil-btn.is-on { border-color: var(--brass); background: rgba(201, 162, 74, .14); color: var(--cream); font-weight: 600; }
+
+/* Orders toolbar: the search box and status filter above the orders table. */
+.ord-tools { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0 14px; }
+.ord-tools input, .ord-tools select { flex: 1 1 190px; min-height: 42px; padding: 8px 10px; background: var(--ink); color: var(--parchment); border: 1px solid var(--line); border-radius: var(--radius, 6px); font: inherit; font-size: 14px; }

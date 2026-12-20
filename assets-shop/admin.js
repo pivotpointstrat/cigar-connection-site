@@ -14,10 +14,11 @@ const app = $('app');
 
 const NEXT = {
   awaiting_payment: [['paid', 'Mark paid'], ['cancelled', 'Cancel']],
-  paid: [['delivering', 'On its way'], ['cancelled', 'Cancel']],
-  delivering: [['delivered', 'Delivered']],
-  delivered: [],
+  paid: [['delivering', 'On its way'], ['refunded', 'Refund'], ['cancelled', 'Cancel']],
+  delivering: [['delivered', 'Delivered'], ['refunded', 'Refund']],
+  delivered: [['refunded', 'Refund']],
   cancelled: [],
+  refunded: [],
 };
 
 function showLogin(msg) {
@@ -57,12 +58,15 @@ function orderRow(o) {
     .join('<br />');
   const pickup = o.fulfilment === 'pickup';
   const pin = !pickup && o.delivery.lat ? `${o.delivery.lat.toFixed(6)}, ${o.delivery.lon.toFixed(6)}` : '';
+  const search = `${o.id} ${o.customer.given} ${o.customer.family} ${o.customer.phone}`.toLowerCase();
   return `
-  <tr>
+  <tr data-status="${esc(o.status)}" data-search="${esc(search)}">
     <td>
       <strong>${esc(o.id)}</strong><br />
       <span class="mono">${stamp}</span><br />
       <span class="status-pill" data-s="${esc(o.status)}">${esc(o.status.replace('_', ' '))}</span>${pickup ? ' <span class="tag-low">pick up</span>' : ''}${o.receiptEmailed ? ' <span class="tag-low">receipt sent</span>' : ''}${claimNote}
+      ${o.note ? `<br /><span class="mono">Note: ${esc(o.note)}</span>` : ''}
+      ${o.refund ? `<br /><span class="tag-low">refunded ${hhmm(o.refund.at)}${o.refund.note ? ' · ' + esc(o.refund.note) : ''}</span>` : ''}
     </td>
     <td>${esc(o.customer.given)} ${esc(o.customer.family)}<br />
       <a href="tel:${esc(o.customer.phone)}">${esc(o.customer.phone)}</a>${
@@ -85,35 +89,87 @@ function orderRow(o) {
   </tr>`;
 }
 
+let ordersData = { orders: [], counts: {}, paymentConfigured: false };
+let orderFilter = { status: '', q: '' };
+const ORDER_STATUSES = ['awaiting_payment', 'paid', 'delivering', 'delivered', 'cancelled', 'refunded'];
+
 async function loadOrders() {
-  const view = $('view-orders');
   try {
     const data = await api('admin/orders');
-    const orders = data.orders || [];
-    document.querySelector('[data-order-count]').textContent = orders.length ? `(${orders.length})` : '';
-    $('pay-warning').innerHTML = data.paymentConfigured
-      ? ''
-      : `<div class="notice notice--warn"><strong>No payment QR is connected.</strong> Orders arrive here and the customer is told
-           you will call them. Add the lounge's KHQR before opening the shop.</div>`;
-    if (!orders.length) {
-      view.innerHTML = `<div class="notice">No orders yet. Place one from the shop to test the whole path.</div>`;
-      return;
-    }
-    view.innerHTML = `
-      <p class="hint" style="color:var(--muted);font-size:13px">
-        ${Object.entries(data.counts || {}).map(([s, n]) => `${n} ${s.replace('_', ' ')}`).join(' · ')}
-      </p>
-      <div style="overflow-x:auto">
-        <table class="admin-table">
-          <thead><tr><th>Order</th><th>Customer</th><th>Cigars</th><th>Deliver to</th><th></th></tr></thead>
-          <tbody>${orders.map(orderRow).join('')}</tbody>
-        </table>
-      </div>`;
+    ordersData = {
+      orders: data.orders || [],
+      counts: data.counts || {},
+      paymentConfigured: !!data.paymentConfigured,
+    };
+    document.querySelector('[data-order-count]').textContent = ordersData.orders.length ? `(${ordersData.orders.length})` : '';
+    paintOrders();
   } catch (err) {
     if (err.status === 401) return showLogin();
-    view.innerHTML = `<div class="form-error">${esc(err.message)}</div>`;
+    $('view-orders').innerHTML = `<div class="form-error">${esc(err.message)}</div>`;
   }
 }
+
+function paintOrders() {
+  const view = $('view-orders');
+  const { orders, counts, paymentConfigured } = ordersData;
+  $('pay-warning').innerHTML = paymentConfigured
+    ? ''
+    : `<div class="notice notice--warn"><strong>No payment QR is connected.</strong> Orders arrive here and the customer is told
+         you will call them. Add the lounge's KHQR before opening the shop.</div>`;
+  if (!orders.length) {
+    view.innerHTML = `<div class="notice">No orders yet. Place one from the shop to test the whole path.</div>`;
+    return;
+  }
+  view.innerHTML = `
+    <p class="hint" style="color:var(--muted);font-size:13px">
+      ${Object.entries(counts).map(([s, n]) => `${n} ${s.replace('_', ' ')}`).join(' · ')}
+    </p>
+    <div class="ord-tools">
+      <input id="o-search" type="search" placeholder="Search id, name or phone" value="${esc(orderFilter.q)}" aria-label="Search orders" />
+      <select id="o-filter" aria-label="Filter orders">
+        <option value="">All orders</option>
+        ${ORDER_STATUSES.map((s) => `<option value="${s}"${orderFilter.status === s ? ' selected' : ''}>${s.replace('_', ' ')}</option>`).join('')}
+      </select>
+    </div>
+    <div style="overflow-x:auto">
+      <table class="admin-table">
+        <thead><tr><th>Order</th><th>Customer</th><th>Cigars</th><th>Deliver to</th><th></th></tr></thead>
+        <tbody>${orders.map(orderRow).join('')}</tbody>
+      </table>
+    </div>
+    <div class="notice" id="o-empty" hidden>No orders match that search.</div>`;
+  applyOrderFilter();
+}
+
+// The filter hides rows instead of redrawing the table, so typing in the
+// search box never loses the caret.
+function applyOrderFilter() {
+  const q = orderFilter.q.trim().toLowerCase();
+  const rows = [...document.querySelectorAll('#view-orders tbody tr')];
+  let shown = 0;
+  for (const tr of rows) {
+    const okStatus = !orderFilter.status || tr.dataset.status === orderFilter.status;
+    const okQ = !q || (tr.dataset.search || '').includes(q);
+    tr.hidden = !(okStatus && okQ);
+    if (!tr.hidden) shown += 1;
+  }
+  const empty = document.getElementById('o-empty');
+  if (empty) empty.hidden = shown > 0;
+}
+
+$('view-orders').addEventListener('input', (e) => {
+  if (e.target.id === 'o-search') {
+    orderFilter.q = e.target.value;
+    applyOrderFilter();
+  }
+});
+
+$('view-orders').addEventListener('change', (e) => {
+  if (e.target.id === 'o-filter') {
+    orderFilter.status = e.target.value;
+    applyOrderFilter();
+  }
+});
 
 $('view-orders').addEventListener('click', async (e) => {
   const copy = e.target.closest('[data-copy]');
@@ -130,9 +186,15 @@ $('view-orders').addEventListener('click', async (e) => {
   }
   const btn = e.target.closest('[data-status]');
   if (!btn) return;
+  let note;
+  if (btn.dataset.status === 'refunded') {
+    // A refund is worth a line in the record: what went back and how.
+    note = window.prompt('Refund note (optional): what was sent back and how?');
+    if (note === null) return;
+  }
   btn.disabled = true;
   try {
-    await api('admin/order', { method: 'POST', body: JSON.stringify({ id: btn.dataset.id, status: btn.dataset.status }) });
+    await api('admin/order', { method: 'POST', body: JSON.stringify({ id: btn.dataset.id, status: btn.dataset.status, note }) });
     await loadOrders();
   } catch (err) {
     alert(err.message);
@@ -417,18 +479,58 @@ function setTab(next) {
   tab = next;
   $('tab-orders').setAttribute('aria-selected', String(next === 'orders'));
   $('tab-catalogue').setAttribute('aria-selected', String(next === 'catalogue'));
+  $('tab-settings').setAttribute('aria-selected', String(next === 'settings'));
   $('view-orders').hidden = next !== 'orders';
   $('view-catalogue').hidden = next !== 'catalogue';
-  $('admin-title').textContent = next === 'orders' ? 'Orders' : 'The humidor';
+  $('view-settings').hidden = next !== 'settings';
+  $('admin-title').textContent = next === 'orders' ? 'Orders' : next === 'catalogue' ? 'The humidor' : 'Shop hours';
   $('admin-sub').textContent = next === 'orders'
     ? 'Newest first. Mark paid once the money lands, then hand the address and pin to the driver.'
-    : 'What the shop sells. Add a cigar, set its price, photo and count. The count moves down when an order is marked paid.';
+    : next === 'catalogue'
+      ? 'What the shop sells. Add a cigar, set its price, photo and count. The count moves down when an order is marked paid.'
+      : 'Whether the shop takes orders, and the hours it does. Phnom Penh time.';
   if (next === 'orders') loadOrders();
-  else loadHumidor();
+  else if (next === 'catalogue') loadHumidor();
+  else loadSettings();
 }
+
+// ── shop hours ──────────────────────────────────────────────────────────────
+async function loadSettings() {
+  try {
+    const data = await api('admin/settings');
+    const s = data.settings || {};
+    const st = data.state || {};
+    $('s-paused').checked = !!s.paused;
+    $('s-open').value = s.openHour;
+    $('s-close').value = s.closeHour;
+    $('open-state').innerHTML = st.isOpen
+      ? `<div class="notice">Open now. Taking orders until ${String(s.closeHour).padStart(2, '0')}:00.</div>`
+      : `<div class="notice notice--warn">${esc(st.message || 'Not taking orders right now.')}</div>`;
+  } catch (err) {
+    if (err.status === 401) return showLogin();
+    $('open-state').innerHTML = `<div class="form-error">${esc(err.message)}</div>`;
+  }
+}
+
+$('s-save').addEventListener('click', async () => {
+  try {
+    await api('admin/settings', {
+      method: 'POST',
+      body: JSON.stringify({
+        paused: $('s-paused').checked,
+        openHour: Number($('s-open').value),
+        closeHour: Number($('s-close').value),
+      }),
+    });
+    await loadSettings();
+  } catch (err) {
+    alert(err.message);
+  }
+});
 
 $('tab-orders').addEventListener('click', () => setTab('orders'));
 $('tab-catalogue').addEventListener('click', () => setTab('catalogue'));
+$('tab-settings').addEventListener('click', () => setTab('settings'));
 
 $('login-form').addEventListener('submit', async (e) => {
   e.preventDefault();

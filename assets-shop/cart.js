@@ -48,7 +48,7 @@ function render(cart) {
     </ul>
     <div class="cart-totals">
       <div class="row"><span>Subtotal</span><span>${money(subtotal)}</span></div>
-      <div class="row"><span>Delivery</span><span>Calculated at checkout — by Grab</span></div>
+      <div class="row"><span>Delivery</span><span>Calculated at checkout (Grab fare estimate)</span></div>
       <div class="row total"><span>Total so far</span><span>${money(subtotal)}</span></div>
     </div>
     ${
