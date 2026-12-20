@@ -85,6 +85,10 @@
 .card-price .each { font-size: 12px; color: var(--muted); }
 .card-actions { display: flex; gap: 8px; margin-top: 10px; }
 .tag-low { font-size: 11px; color: var(--ember); letter-spacing: .08em; text-transform: uppercase; }
+.card-desc {
+  font-size: 13px; line-height: 1.4; color: var(--muted); margin: 0;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
 
 /* ── buttons ─────────────────────────────────────────────────────────────── */
 .btn {
@@ -216,3 +220,26 @@
 }
 .cart-badge b { color: var(--brass); }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+
+/* ── admin: the humidor ──────────────────────────────────────────────────── */
+.hum-tools { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 0 0 14px; }
+.hum-tools input[type="search"], .hum-tools select {
+  background: var(--panel); border: 1px solid var(--line); color: var(--cream);
+  border-radius: var(--radius, 4px); padding: 12px 14px; font-size: 16px; min-height: 46px; font-family: var(--sans);
+}
+.hum-tools input[type="search"] { flex: 1 1 220px; }
+.hum-tools select { flex: 0 1 200px; }
+.hum-tools .btn { margin-left: auto; }
+
+.admin-thumb { width: 44px; height: 44px; object-fit: cover; border-radius: 4px; display: block; background: var(--tobacco); }
+.admin-thumb--none { display: grid; place-items: center; font-family: var(--serif); font-size: 15px; color: rgba(201, 162, 74, .6); }
+.hum-desc { display: block; color: var(--muted); font-size: 12px; max-width: 44ch; }
+.stock-step { display: flex; align-items: center; gap: 6px; }
+.stock-num { min-width: 24px; text-align: center; }
+.photo-row { display: flex; gap: 12px; align-items: flex-start; }
+.photo-preview { width: 96px; height: 96px; object-fit: cover; border-radius: 4px; border: 1px solid var(--line); }
+.photo-controls { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.photo-controls input[type="file"] { font-size: 14px; color: var(--muted); }
+.form-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
+.field--check { flex-direction: row; align-items: center; justify-content: space-between; gap: 10px; }
+.field--check input { width: 22px; height: 22px; min-height: 0; padding: 0; }

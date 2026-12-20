@@ -1,4 +1,8 @@
 // Cigar Connection — shop admin. Orders on one tab, the humidor on the other.
+//
+// The humidor tab is the inventory system: add a cigar, edit it, add its
+// description and photo, and move the count up or down by hand. Marking an
+// order paid takes its cigars out of the count automatically.
 import { api, money } from './store.js';
 
 const esc = (s) =>
@@ -121,103 +125,274 @@ $('view-orders').addEventListener('click', async (e) => {
 });
 
 // ── humidor ─────────────────────────────────────────────────────────────────
-function productRow(p) {
-  return `
-  <tr>
-    <td><span class="mono">${esc(p.brand)}</span><br /><strong>${esc(p.name)}</strong></td>
-    <td>${esc(p.size || '')}${p.strength ? `<br /><span class="mono">${esc(p.strength)}</span>` : ''}</td>
-    <td>${money(p.price)}${p.box_price ? `<br /><span class="mono">box ${money(p.box_price)}</span>` : ''}</td>
-    <td>${p.stock > 0 ? p.stock : '<span class="mono">sold out</span>'}</td>
-    <td><button class="btn btn--ghost btn--small" data-edit="${esc(p.id)}">Edit</button></td>
-  </tr>`;
-}
+const hum = { all: [], total: 0, placeholders: 0, q: '', filter: '' };
+let editingId = null;
+let pendingPhoto = null; // a new photo as a data URL, waiting to be uploaded
+let photoRemoved = false;
 
-let catalogue = [];
-
-async function loadCatalogue() {
-  const view = $('view-catalogue');
+async function loadHumidor() {
   try {
-    const data = await api('products');
-    catalogue = data.products || [];
-    view.innerHTML = `
-      <div class="notice">${catalogue.length} cigars in the humidor.${catalogue.some((p) => p.placeholder)
-        ? ' <strong>These are placeholders</strong> — replace them with the lounge\'s real list.'
-        : ''}</div>
-      <details class="panel" style="margin-bottom:18px">
-        <summary style="cursor:pointer;font-weight:600">Add or edit a cigar</summary>
-        <form id="product-form" style="margin-top:14px">
-          <input type="hidden" id="p-id" />
-          <div class="field--row">
-            <div class="field"><label for="p-brand">Brand</label><input id="p-brand" required /></div>
-            <div class="field"><label for="p-name">Cigar name</label><input id="p-name" required /></div>
-          </div>
-          <div class="field--row">
-            <div class="field"><label for="p-size">Size</label><input id="p-size" placeholder="5 x 50" /></div>
-            <div class="field"><label for="p-strength">Strength</label><input id="p-strength" placeholder="Medium" /></div>
-          </div>
-          <div class="field--row">
-            <div class="field"><label for="p-price">Price per cigar ($)</label><input id="p-price" inputmode="decimal" required /></div>
-            <div class="field"><label for="p-stock">How many in the humidor</label><input id="p-stock" inputmode="numeric" /></div>
-          </div>
-          <div class="field--row">
-            <div class="field"><label for="p-box">Box size (optional)</label><input id="p-box" inputmode="numeric" placeholder="25" /></div>
-            <div class="field"><label for="p-boxprice">Box price ($, optional)</label><input id="p-boxprice" inputmode="decimal" /></div>
-          </div>
-          <div class="field"><label for="p-image">Photo URL (optional)</label><input id="p-image" placeholder="https://…" /></div>
-          <button class="btn" type="submit">Save cigar</button>
-        </form>
-      </details>
-      <div style="overflow-x:auto">
-        <table class="admin-table">
-          <thead><tr><th>Cigar</th><th>Size</th><th>Price</th><th>Stock</th><th></th></tr></thead>
-          <tbody>${catalogue.map(productRow).join('')}</tbody>
-        </table>
-      </div>`;
-
-    $('product-form').addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const product = {
-        id: $('p-id').value || undefined,
-        brand: $('p-brand').value,
-        name: $('p-name').value,
-        size: $('p-size').value,
-        strength: $('p-strength').value,
-        price: Number($('p-price').value),
-        stock: Number($('p-stock').value || 0),
-        box_of: $('p-box').value ? Number($('p-box').value) : null,
-        box_price: $('p-boxprice').value ? Number($('p-boxprice').value) : null,
-        image: $('p-image').value || null,
-      };
-      try {
-        await api('admin/products', { method: 'POST', body: JSON.stringify({ action: 'save', product }) });
-        await loadCatalogue();
-      } catch (err) {
-        alert(err.message);
-      }
-    });
+    const data = await api('admin/products');
+    hum.all = data.products || [];
+    hum.total = data.total || hum.all.length;
+    hum.placeholders = data.placeholderCount || 0;
+    paintBanner();
+    renderHumidor();
   } catch (err) {
     if (err.status === 401) return showLogin();
-    view.innerHTML = `<div class="form-error">${esc(err.message)}</div>`;
+    $('hum-table').innerHTML = `<div class="form-error">${esc(err.message)}</div>`;
   }
 }
 
-$('view-catalogue').addEventListener('click', (e) => {
-  const btn = e.target.closest('[data-edit]');
+function paintBanner() {
+  const el = $('hum-banner');
+  if (hum.placeholders) {
+    el.innerHTML = `
+      <div class="notice notice--warn">
+        <strong>${hum.placeholders} placeholder cigars are still in the list.</strong>
+        They are example data so the shop could be built. Enter the lounge's real cigars, then remove these.
+        <div style="margin-top:10px">
+          <button class="btn btn--ghost btn--small" id="h-clear-placeholders" type="button">Remove the ${hum.placeholders} placeholders</button>
+        </div>
+      </div>`;
+    return;
+  }
+  const hidden = hum.all.filter((p) => p.hidden).length;
+  el.innerHTML = `<p class="hint" style="color:var(--muted);font-size:13px">${hum.total} cigars in the humidor${hidden ? ` · ${hidden} hidden from the shop` : ''}</p>`;
+}
+
+function visibleHumidor() {
+  const term = hum.q.trim().toLowerCase();
+  return hum.all.filter((p) => {
+    const stock = Number(p.stock) || 0;
+    if (hum.filter === 'in' && stock <= 0) return false;
+    if (hum.filter === 'low' && !(stock > 0 && stock <= 4)) return false;
+    if (hum.filter === 'out' && stock > 0) return false;
+    if (hum.filter === 'hidden' && !p.hidden) return false;
+    if (!term) return true;
+    return `${p.brand} ${p.name} ${p.size} ${p.strength} ${p.description || ''}`.toLowerCase().includes(term);
+  });
+}
+
+function humRow(p) {
+  const stock = Number(p.stock) || 0;
+  const thumb = p.image
+    ? `<img class="admin-thumb" src="${esc(p.image)}" alt="" loading="lazy" />`
+    : `<span class="admin-thumb admin-thumb--none" aria-hidden="true">${esc((p.brand || '?').slice(0, 2))}</span>`;
+  return `
+  <tr>
+    <td>${thumb}</td>
+    <td>
+      <span class="mono">${esc(p.brand)}</span><br /><strong>${esc(p.name)}</strong>
+      ${p.description ? `<br /><span class="hum-desc">${esc(p.description)}</span>` : ''}
+      ${p.placeholder ? '<br /><span class="tag-low">placeholder</span>' : ''}
+      ${p.hidden ? '<br /><span class="tag-low">hidden</span>' : ''}
+    </td>
+    <td>${p.size ? esc(p.size) + '<br />' : ''}${p.strength ? `<span class="mono">${esc(p.strength)}</span>` : ''}</td>
+    <td>${money(p.price)}${p.box_price ? `<br /><span class="mono">box ${money(p.box_price)}</span>` : ''}</td>
+    <td>
+      <div class="stock-step">
+        <button class="btn btn--ghost btn--small" type="button" data-step="-1" data-id="${esc(p.id)}" aria-label="One fewer">−</button>
+        <strong class="stock-num">${stock}</strong>
+        <button class="btn btn--ghost btn--small" type="button" data-step="1" data-id="${esc(p.id)}" aria-label="One more">+</button>
+      </div>
+      ${stock <= 0 ? '<span class="tag-low">sold out</span>' : stock <= 4 ? '<span class="tag-low">low</span>' : ''}
+    </td>
+    <td><button class="btn btn--ghost btn--small" type="button" data-edit="${esc(p.id)}">Edit</button></td>
+  </tr>`;
+}
+
+function renderHumidor() {
+  const list = visibleHumidor();
+  $('hum-table').innerHTML = list.length
+    ? `<div style="overflow-x:auto">
+         <table class="admin-table">
+           <thead><tr><th>Photo</th><th>Cigar</th><th>Size</th><th>Price</th><th>In the humidor</th><th></th></tr></thead>
+           <tbody>${list.map(humRow).join('')}</tbody>
+         </table>
+       </div>`
+    : `<div class="notice">${hum.all.length ? 'Nothing matches that search.' : 'The humidor is empty. Use “Add a cigar” to start.'}</div>`;
+}
+
+$('hum-table').addEventListener('click', async (e) => {
+  const step = e.target.closest('[data-step]');
+  if (step) {
+    step.disabled = true;
+    try {
+      const res = await api('admin/products', {
+        method: 'POST',
+        body: JSON.stringify({ action: 'adjust', id: step.dataset.id, delta: Number(step.dataset.step) }),
+      });
+      const p = hum.all.find((x) => String(x.id) === String(step.dataset.id));
+      if (p && res.product) p.stock = res.product.stock;
+      renderHumidor();
+    } catch (err) {
+      alert(err.message);
+      step.disabled = false;
+    }
+    return;
+  }
+  const edit = e.target.closest('[data-edit]');
+  if (edit) openForm(edit.dataset.edit);
+});
+
+$('hum-banner').addEventListener('click', async (e) => {
+  const btn = e.target.closest('#h-clear-placeholders');
   if (!btn) return;
-  const p = catalogue.find((x) => String(x.id) === btn.dataset.edit);
-  if (!p) return;
-  $('p-id').value = p.id;
-  $('p-brand').value = p.brand || '';
-  $('p-name').value = p.name || '';
-  $('p-size').value = p.size || '';
-  $('p-strength').value = p.strength || '';
-  $('p-price').value = p.price ?? '';
-  $('p-stock').value = p.stock ?? 0;
-  $('p-box').value = p.box_of || '';
-  $('p-boxprice').value = p.box_price || '';
-  $('p-image').value = p.image || '';
-  $('product-form').closest('details').open = true;
+  if (!confirm('Remove the placeholder cigars? Anything you have added stays.')) return;
+  btn.disabled = true;
+  try {
+    await api('admin/products', { method: 'POST', body: JSON.stringify({ action: 'clear-placeholders' }) });
+    await loadHumidor();
+  } catch (err) {
+    alert(err.message);
+    btn.disabled = false;
+  }
+});
+
+$('h-search').addEventListener('input', () => {
+  hum.q = $('h-search').value;
+  renderHumidor();
+});
+$('h-filter').addEventListener('change', () => {
+  hum.filter = $('h-filter').value;
+  renderHumidor();
+});
+$('h-add').addEventListener('click', () => openForm(null));
+
+function paintPhoto(src) {
+  const img = $('p-photo-preview');
+  if (src) {
+    img.src = src;
+    img.hidden = false;
+    $('p-photo-clear').hidden = false;
+  } else {
+    img.removeAttribute('src');
+    img.hidden = true;
+    $('p-photo-clear').hidden = true;
+  }
+}
+
+function openForm(id) {
+  editingId = id || null;
+  pendingPhoto = null;
+  photoRemoved = false;
+  const p = id ? hum.all.find((x) => String(x.id) === id) : null;
+  $('p-form-title').textContent = p ? 'Edit cigar' : 'Add a cigar';
+  $('p-delete').hidden = !p;
+  $('p-photo').value = '';
+  $('p-id').value = p ? p.id : '';
+  $('p-brand').value = p ? p.brand || '' : '';
+  $('p-name').value = p ? p.name || '' : '';
+  $('p-desc').value = p ? p.description || '' : '';
+  $('p-size').value = p ? p.size || '' : '';
+  $('p-strength').value = p ? p.strength || '' : '';
+  $('p-country').value = p ? p.country || '' : '';
+  $('p-price').value = p ? p.price ?? '' : '';
+  $('p-stock').value = p ? p.stock ?? 0 : 0;
+  $('p-box').value = p ? p.box_of || '' : '';
+  $('p-boxprice').value = p ? p.box_price || '' : '';
+  $('p-visible').checked = p ? !p.hidden : true;
+  paintPhoto(p ? p.image : null);
+  $('product-form').hidden = false;
+  $('product-form').scrollIntoView({ behavior: 'smooth', block: 'start' });
   $('p-brand').focus();
+}
+
+// A phone photo can be 4 MB and 4000 px wide. Shrink it here first so the
+// upload is fast and the blob store is not asked to hold a poster.
+async function shrinkImage(file, max = 1200) {
+  const bitmap = await createImageBitmap(file);
+  const scale = Math.min(1, max / Math.max(bitmap.width, bitmap.height));
+  const w = Math.max(1, Math.round(bitmap.width * scale));
+  const h = Math.max(1, Math.round(bitmap.height * scale));
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  canvas.getContext('2d').drawImage(bitmap, 0, 0, w, h);
+  return canvas.toDataURL('image/jpeg', 0.82);
+}
+
+$('p-photo').addEventListener('change', async () => {
+  const file = $('p-photo').files && $('p-photo').files[0];
+  if (!file) return;
+  try {
+    pendingPhoto = await shrinkImage(file);
+    photoRemoved = false;
+    paintPhoto(pendingPhoto);
+  } catch {
+    alert('That photo could not be read. Try another one.');
+  }
+});
+
+$('p-photo-clear').addEventListener('click', () => {
+  pendingPhoto = null;
+  photoRemoved = true;
+  $('p-photo').value = '';
+  paintPhoto(null);
+});
+
+$('p-cancel').addEventListener('click', () => {
+  $('product-form').hidden = true;
+  editingId = null;
+});
+
+$('p-delete').addEventListener('click', async () => {
+  if (!editingId) return;
+  if (!confirm('Delete this cigar from the humidor? This cannot be undone.')) return;
+  try {
+    await api('admin/products', { method: 'POST', body: JSON.stringify({ action: 'delete', id: editingId }) });
+    $('product-form').hidden = true;
+    editingId = null;
+    await loadHumidor();
+  } catch (err) {
+    alert(err.message);
+  }
+});
+
+$('product-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const submit = e.target.querySelector('[type="submit"]');
+  submit.disabled = true;
+  try {
+    let image = null;
+    if (pendingPhoto) {
+      const up = await api('admin/upload', { method: 'POST', body: JSON.stringify({ dataUrl: pendingPhoto }) });
+      image = up.url;
+    } else if (photoRemoved) {
+      image = null;
+    } else if (editingId) {
+      image = (hum.all.find((x) => String(x.id) === editingId) || {}).image || null;
+    }
+
+    const product = {
+      id: editingId || undefined,
+      brand: $('p-brand').value,
+      name: $('p-name').value,
+      description: $('p-desc').value,
+      size: $('p-size').value,
+      strength: $('p-strength').value,
+      country: $('p-country').value,
+      price: Number($('p-price').value),
+      stock: Number($('p-stock').value || 0),
+      box_of: $('p-box').value ? Number($('p-box').value) : null,
+      box_price: $('p-boxprice').value ? Number($('p-boxprice').value) : null,
+      image,
+      hidden: !$('p-visible').checked,
+    };
+    if (!product.brand.trim() || !product.name.trim() || !(product.price > 0)) {
+      alert('A cigar needs a brand, a name and a price.');
+      return;
+    }
+    await api('admin/products', { method: 'POST', body: JSON.stringify({ action: 'save', product }) });
+    $('product-form').hidden = true;
+    editingId = null;
+    await loadHumidor();
+  } catch (err) {
+    alert(err.message);
+  } finally {
+    submit.disabled = false;
+  }
 });
 
 // ── tabs + sign-in ──────────────────────────────────────────────────────────
@@ -231,9 +406,9 @@ function setTab(next) {
   $('admin-title').textContent = next === 'orders' ? 'Orders' : 'The humidor';
   $('admin-sub').textContent = next === 'orders'
     ? 'Newest first. Mark paid once the money lands, then hand the address and pin to the driver.'
-    : 'What the shop sells. Prices here are what customers are charged.';
+    : 'What the shop sells. Add a cigar, set its price, photo and count. The count moves down when an order is marked paid.';
   if (next === 'orders') loadOrders();
-  else loadCatalogue();
+  else loadHumidor();
 }
 
 $('tab-orders').addEventListener('click', () => setTab('orders'));

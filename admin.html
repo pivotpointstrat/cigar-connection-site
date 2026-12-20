@@ -38,7 +38,79 @@
       </div>
       <div id="pay-warning"></div>
       <div id="view-orders"></div>
-      <div id="view-catalogue" hidden></div>
+      <div id="view-catalogue" hidden>
+        <div id="hum-banner"></div>
+
+        <div class="hum-tools">
+          <input id="h-search" type="search" placeholder="Search brand or name" aria-label="Search the humidor" />
+          <select id="h-filter" aria-label="Filter the humidor">
+            <option value="">All cigars</option>
+            <option value="in">In stock</option>
+            <option value="low">Running low</option>
+            <option value="out">Sold out</option>
+            <option value="hidden">Hidden from the shop</option>
+          </select>
+          <button id="h-add" class="btn" type="button">+ Add a cigar</button>
+        </div>
+
+        <form id="product-form" class="panel" hidden>
+          <h2 id="p-form-title">Add a cigar</h2>
+          <input type="hidden" id="p-id" />
+
+          <div class="field--row">
+            <div class="field"><label for="p-brand">Brand</label><input id="p-brand" required /></div>
+            <div class="field"><label for="p-name">Cigar name</label><input id="p-name" required /></div>
+          </div>
+
+          <div class="field">
+            <label for="p-desc">Description</label>
+            <textarea id="p-desc" maxlength="600" placeholder="Wrapper, filler, how it draws. Shown on the shop card."></textarea>
+          </div>
+
+          <div class="field--row">
+            <div class="field"><label for="p-size">Size</label><input id="p-size" placeholder="6 x 52" /></div>
+            <div class="field"><label for="p-strength">Strength</label><input id="p-strength" placeholder="Medium" /></div>
+          </div>
+
+          <div class="field--row">
+            <div class="field"><label for="p-country">Country</label><input id="p-country" placeholder="Nicaragua" /></div>
+            <div class="field"><label for="p-stock">How many in the humidor</label><input id="p-stock" inputmode="numeric" /></div>
+          </div>
+
+          <div class="field--row">
+            <div class="field"><label for="p-price">Price per cigar ($)</label><input id="p-price" inputmode="decimal" required /></div>
+            <div class="field"><label for="p-box">Box size (optional)</label><input id="p-box" inputmode="numeric" placeholder="25" /></div>
+          </div>
+
+          <div class="field--row">
+            <div class="field"><label for="p-boxprice">Box price ($, optional)</label><input id="p-boxprice" inputmode="decimal" /></div>
+            <div class="field field--check">
+              <label for="p-visible">Show in the shop</label>
+              <input id="p-visible" type="checkbox" checked />
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="p-photo">Photo</label>
+            <div class="photo-row">
+              <img id="p-photo-preview" class="photo-preview" alt="" hidden />
+              <div class="photo-controls">
+                <input id="p-photo" type="file" accept="image/*" />
+                <button class="btn btn--ghost btn--small" type="button" id="p-photo-clear" hidden>Remove photo</button>
+                <p class="hint">A phone photo is fine. It is resized and compressed before upload.</p>
+              </div>
+            </div>
+          </div>
+
+          <div class="form-actions">
+            <button class="btn" type="submit">Save cigar</button>
+            <button class="btn btn--ghost" type="button" id="p-cancel">Cancel</button>
+            <button class="btn btn--ghost" type="button" id="p-delete" hidden>Delete</button>
+          </div>
+        </form>
+
+        <div id="hum-table"></div>
+      </div>
     </div>
   </main>
   <script type="module" src="assets-shop/admin.js"></script>

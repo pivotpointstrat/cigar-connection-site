@@ -47,7 +47,9 @@ const json = (code, body) =>
 async function catalogue() {
   const store = shopStore();
   const saved = await store.get('products', { type: 'json' }).catch(() => null);
-  if (saved && Array.isArray(saved.products) && saved.products.length) return saved;
+  // An empty saved list is a real answer (the lounge cleared the placeholders):
+  // falling back to the seed there would put 131 fake cigars back on the shop.
+  if (saved && Array.isArray(saved.products)) return saved;
   const { default: seed } = await import('../../data/cigars.mjs');
   return seed;
 }
@@ -232,6 +234,27 @@ async function isAdmin(req) {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
+// Stock moves with the money: an order marked paid takes its cigars out of the
+// humidor; cancelled (or put back to awaiting payment) puts them back. The
+// stockDeducted flag on the order means a double click can never take them twice.
+async function moveStockForOrder(order, sign) {
+  const cat = await catalogue();
+  const products = cat.products.slice();
+  let touched = false;
+  for (const item of order.items || []) {
+    const i = products.findIndex((p) => String(p.id) === String(item.id));
+    if (i < 0) continue;
+    const p = products[i];
+    const qty = Math.max(1, Number(item.qty) || 1);
+    const units = item.option === 'box' ? qty * Number(p.box_of || 25) : qty;
+    p.stock = Math.max(0, (Number(p.stock) || 0) + sign * units);
+    touched = true;
+  }
+  if (touched) {
+    await shopStore().setJSON('products', { note: 'Edited in the admin', currency: CFG.currency, products });
+  }
+}
+
 // ── routes ──────────────────────────────────────────────────────────────────
 export default async (req) => {
   const url = new URL(req.url);
@@ -270,6 +293,20 @@ export default async (req) => {
         payload,
         payee: process.env.KHQR_PAYEE_NAME || 'Cigar Connection',
         currency: CFG.currency,
+      });
+    }
+
+    // Cigar photos live in the same store, under image:<key>. The address never
+    // changes for a given key, so the browser and any CDN may cache it forever.
+    if (path.startsWith('image/') && method === 'GET') {
+      const key = decodeURIComponent(path.slice('image/'.length));
+      if (!/^[a-z0-9-]{6,90}$/i.test(key)) return json(400, { error: 'Bad image key.' });
+      const got = await store.getWithMetadata(`image:${key}`, { type: 'arrayBuffer' }).catch(() => null);
+      if (!got || !got.data) return json(404, { error: 'Image not found.' });
+      const type = (got.metadata && got.metadata.contentType) || 'image/jpeg';
+      return new Response(got.data, {
+        status: 200,
+        headers: { 'content-type': type, 'cache-control': 'public, max-age=31536000, immutable' },
       });
     }
 
@@ -411,28 +448,106 @@ export default async (req) => {
       if (!order) return json(404, { error: 'Order not found.' });
       order.status = status;
       order.updatedAt = new Date().toISOString();
+      if (status === 'paid' && !order.stockDeducted) {
+        await moveStockForOrder(order, -1);
+        order.stockDeducted = true;
+      } else if (status !== 'paid' && order.stockDeducted && (status === 'cancelled' || status === 'awaiting_payment')) {
+        await moveStockForOrder(order, 1);
+        order.stockDeducted = false;
+      }
       await store.setJSON(`order:${id}`, order);
       return json(200, { ok: true, order });
+    }
+
+    // The humidor as the admin sees it — hidden rows included, so a cigar that
+    // is switched off in the shop can still be found and switched back on.
+    if (path === 'admin/products' && method === 'GET') {
+      const cat = await catalogue();
+      const products = cat.products
+        .slice()
+        .sort((a, b) => String(a.brand).localeCompare(String(b.brand)) || String(a.name).localeCompare(String(b.name)));
+      return json(200, {
+        products,
+        total: products.length,
+        placeholderCount: products.filter((p) => p.placeholder).length,
+      });
+    }
+
+    // A photo comes in as a data URL, already shrunk in the browser. It is kept
+    // in the same blob store as the catalogue and served back from /api/image.
+    if (path === 'admin/upload' && method === 'POST') {
+      const body = await req.json().catch(() => ({}));
+      const m = String(body.dataUrl || '').match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/);
+      if (!m) return json(400, { error: 'Send a JPEG, PNG or WebP photo.' });
+      const bytes = Buffer.from(m[2], 'base64');
+      if (bytes.length > 3.5 * 1024 * 1024) {
+        return json(413, { error: 'That photo is too large. Please use one under 3 MB.' });
+      }
+      const key = `img-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+      await store.set(`image:${key}`, bytes, { metadata: { contentType: m[1] } });
+      return json(200, { ok: true, url: `/api/image/${key}`, key });
     }
 
     if (path === 'admin/products' && method === 'POST') {
       const body = await req.json().catch(() => ({}));
       const cat = await catalogue();
+      const products = cat.products.slice();
+      const saveAll = () =>
+        store.setJSON('products', { note: 'Edited in the admin', currency: CFG.currency, products });
+
       if (body.action === 'reset') {
         await store.delete('products').catch(() => {});
         const fresh = await catalogue();
         return json(200, { ok: true, products: fresh.products.length });
       }
+
+      // Start from a clean sheet: the placeholders go, anything already entered stays.
+      if (body.action === 'clear-placeholders') {
+        const keep = products.filter((p) => !p.placeholder);
+        products.length = 0;
+        products.push(...keep);
+        await saveAll();
+        return json(200, { ok: true, remaining: products.length });
+      }
+
+      if (body.action === 'delete') {
+        const id = String(body.id || '');
+        const i = products.findIndex((x) => String(x.id) === id);
+        if (i < 0) return json(404, { error: 'That cigar is not in the list.' });
+        const [gone] = products.splice(i, 1);
+        await saveAll();
+        if (gone && typeof gone.image === 'string' && gone.image.startsWith('/api/image/')) {
+          await store.delete(`image:${gone.image.slice('/api/image/'.length)}`).catch(() => {});
+        }
+        return json(200, { ok: true, count: products.length });
+      }
+
+      // The manual stock move: either a step (+1 / -1, or any delta) or an exact
+      // count typed in. Never below zero — the shop reads "sold out" from this.
+      if (body.action === 'adjust') {
+        const id = String(body.id || '');
+        const idx = products.findIndex((x) => String(x.id) === id);
+        if (idx < 0) return json(404, { error: 'That cigar is not in the list.' });
+        const p = products[idx];
+        const current = Number(p.stock) || 0;
+        const next = body.stock != null ? Math.floor(Number(body.stock)) : current + Math.floor(Number(body.delta) || 0);
+        if (!Number.isFinite(next)) return json(400, { error: 'That is not a stock number.' });
+        p.stock = Math.max(0, next);
+        p.updatedAt = new Date().toISOString();
+        await saveAll();
+        return json(200, { ok: true, product: p });
+      }
+
       if (body.action !== 'save') return json(400, { error: 'Unknown action.' });
       const p = body.product || {};
-      if (!p.brand || !p.name || !Number.isFinite(Number(p.price))) {
+      if (!String(p.brand || '').trim() || !String(p.name || '').trim() || !(Number(p.price) > 0)) {
         return json(400, { error: 'A cigar needs a brand, a name and a price.' });
       }
-      const products = cat.products.slice();
       const record = {
         id: p.id || `cc-${Date.now().toString(36)}`,
         brand: String(p.brand).trim().toUpperCase(),
         name: String(p.name).trim(),
+        description: String(p.description || '').trim().slice(0, 600),
         vitola: String(p.vitola || '').trim(),
         size: String(p.size || '').trim(),
         strength: String(p.strength || '').trim(),
@@ -444,11 +559,12 @@ export default async (req) => {
         image: p.image ? String(p.image) : null,
         hidden: !!p.hidden,
         placeholder: false,
+        updatedAt: new Date().toISOString(),
       };
       const idx = products.findIndex((x) => String(x.id) === String(record.id));
       if (idx >= 0) products[idx] = record;
       else products.push(record);
-      await store.setJSON('products', { note: 'Edited in the admin', currency: CFG.currency, products });
+      await saveAll();
       return json(200, { ok: true, product: record, count: products.length });
     }
 

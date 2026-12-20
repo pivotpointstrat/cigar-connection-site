@@ -23,7 +23,7 @@ function filtered() {
   let list = products.filter((p) => {
     if (brand && p.brand !== brand) return false;
     if (!term) return true;
-    return `${p.brand} ${p.name} ${p.vitola} ${p.strength} ${p.country}`.toLowerCase().includes(term);
+    return `${p.brand} ${p.name} ${p.vitola} ${p.strength} ${p.country} ${p.description || ''}`.toLowerCase().includes(term);
   });
   const s = sortSel.value;
   if (s === 'price-asc') list.sort((a, b) => a.price - b.price);
@@ -56,6 +56,7 @@ function card(p) {
       <span class="card-brand">${esc(p.brand)}</span>
       <h2 class="card-name">${esc(p.name)}</h2>
       <p class="card-meta">${esc(p.size || '')}${p.strength ? ' · ' + esc(p.strength) : ''}${p.country ? ' · ' + esc(p.country) : ''}</p>
+      ${p.description ? `<p class="card-desc">${esc(p.description)}</p>` : ''}
       ${low ? `<span class="tag-low">Only ${esc(p.stock)} left</span>` : ''}
       <div class="card-price">
         <span class="now">${money(p.price)}</span>
