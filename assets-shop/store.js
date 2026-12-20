@@ -64,6 +64,25 @@ export function clearCart() {
   save([]);
 }
 
+// Replace the cart with what the server has just priced: today's prices,
+// quantities cut to the stock on hand, gone lines already dropped. The cart page
+// calls this after a re-price so the browser never shows an old price.
+export function replaceCart(lines) {
+  const cart = (Array.isArray(lines) ? lines : []).map((l) => ({
+    key: `${l.id}::${l.option}`,
+    id: String(l.id),
+    brand: l.brand,
+    name: l.name,
+    size: l.size,
+    option: l.option,
+    optionLabel: l.optionLabel,
+    unit: Number(l.unit),
+    qty: Number(l.qty) || 1,
+  }));
+  save(cart);
+  return cart;
+}
+
 export function cartSubtotal(cart = getCart()) {
   return Math.round(cart.reduce((s, l) => s + Number(l.unit) * Number(l.qty), 0) * 100) / 100;
 }

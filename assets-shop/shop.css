@@ -255,3 +255,19 @@
 .form-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
 .field--check { flex-direction: row; align-items: center; justify-content: space-between; gap: 10px; }
 .field--check input { width: 22px; height: 22px; min-height: 0; padding: 0; }
+
+/* Delivery or pickup on the checkout: two buttons that look like one switch. */
+.fulfil-row { display: flex; gap: 8px; flex-wrap: wrap; }
+.fulfil-btn {
+  flex: 1 1 140px;
+  min-height: 46px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius, 6px);
+  background: var(--ink);
+  color: var(--parchment);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+.fulfil-btn.is-on { border-color: var(--brass); background: rgba(201, 162, 74, .14); color: var(--cream); font-weight: 600; }

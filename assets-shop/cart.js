@@ -1,14 +1,18 @@
 // Cigar Connection — the cart page.
-import { api, cartSubtotal, getCart, money, removeLine, setQty } from './store.js';
+//
+// The cart in the browser is only a list of choices. What each cigar costs, and
+// how many are left, is asked of the server on every visit and every change, so
+// this page cannot show a price the checkout will not charge.
+import { api, cartSubtotal, getCart, money, removeLine, replaceCart, setQty } from './store.js';
 
 const panel = document.getElementById('cart-panel');
 const esc = (s) =>
   String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 let cfg = { minOrder: 20 };
+let notes = [];
 
-function render() {
-  const cart = getCart();
+function render(cart) {
   if (!cart.length) {
     panel.innerHTML = `
       <div class="cart-empty">
@@ -20,6 +24,7 @@ function render() {
   const subtotal = cartSubtotal(cart);
   const short = Math.max(0, cfg.minOrder - subtotal);
   panel.innerHTML = `
+    ${notes.map((n) => `<div class="notice notice--warn">${esc(n)}</div>`).join('')}
     <ul class="cart-list">
       ${cart
         .map(
@@ -58,7 +63,28 @@ function render() {
     </p>`;
 }
 
-panel.addEventListener('click', (e) => {
+// Ask the server what this cart is worth right now, then redraw from its answer.
+async function reprice() {
+  const cart = getCart();
+  if (!cart.length) {
+    notes = [];
+    render([]);
+    return;
+  }
+  try {
+    const res = await api('cart', {
+      method: 'POST',
+      body: JSON.stringify({ cart: cart.map((l) => ({ id: l.id, qty: l.qty, option: l.option, name: l.name })) }),
+    });
+    notes = res.notes || [];
+    render(replaceCart(res.lines));
+  } catch (err) {
+    notes = [err.message || 'We could not check today’s prices just now. Please try again.'];
+    render(cart);
+  }
+}
+
+panel.addEventListener('click', async (e) => {
   const inc = e.target.closest('[data-inc]');
   const dec = e.target.closest('[data-dec]');
   const del = e.target.closest('[data-del]');
@@ -71,8 +97,10 @@ panel.addEventListener('click', (e) => {
     if (line) setQty(line.key, Math.max(1, line.qty - 1));
   } else if (del) {
     removeLine(del.dataset.del);
-  } else return;
-  render();
+  } else {
+    return;
+  }
+  await reprice();
 });
 
 (async function start() {
@@ -81,5 +109,5 @@ panel.addEventListener('click', (e) => {
   } catch {
     /* the cart still works with the default minimum order */
   }
-  render();
+  await reprice();
 })();

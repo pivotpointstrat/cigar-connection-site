@@ -158,6 +158,7 @@ function priceCart(cart, products) {
   for (const line of Array.isArray(cart) ? cart : []) {
     const p = byId.get(String(line.id));
     if (!p) return { error: 'One of those cigars is no longer in the catalogue. Please refresh the shop.' };
+    if (p.hidden) return { error: `${p.brand} ${p.name} is no longer available. Please remove it from your cart.` };
     const qty = Math.max(1, Math.min(20, Math.floor(Number(line.qty) || 1)));
     const unit = line.option === 'box' && p.box_price ? Number(p.box_price) : Number(p.price);
     const isBox = line.option === 'box' && !!p.box_price;
@@ -184,7 +185,59 @@ function priceCart(cart, products) {
   return { items, subtotal };
 }
 
+// The same re-pricing, but forgiving: what the cart page asks for. Lines that
+// cannot be fulfilled are dropped (and said so), quantities are cut to the stock
+// on hand, and every price is today's price from the catalogue.
+function repriceCart(cart, products) {
+  const byId = new Map(products.map((p) => [String(p.id), p]));
+  const lines = [];
+  const removed = [];
+  const notes = [];
+  for (const raw of Array.isArray(cart) ? cart : []) {
+    const id = String(raw.id || '');
+    const option = raw.option === 'box' ? 'box' : 'single';
+    let qty = Math.max(1, Math.min(20, Math.floor(Number(raw.qty) || 1)));
+    const p = byId.get(id);
+    const label = p ? `${p.brand} ${p.name}` : String(raw.name || 'An item');
+    if (!p || p.hidden) {
+      removed.push({ id, option });
+      notes.push(`${label} is no longer available and was taken out of your cart.`);
+      continue;
+    }
+    const isBox = option === 'box' && !!p.box_price;
+    const unit = isBox ? Number(p.box_price) : Number(p.price);
+    const onHand = isBox ? Math.floor(Number(p.stock || 0) / (p.box_of || 25)) : Number(p.stock || 0);
+    if (onHand <= 0) {
+      removed.push({ id, option });
+      notes.push(`${label} is sold out and was taken out of your cart.`);
+      continue;
+    }
+    if (qty > onHand) {
+      notes.push(
+        isBox
+          ? `${label}: only ${onHand} box${onHand === 1 ? '' : 'es'} left, so the quantity is now ${onHand}.`
+          : `${label}: only ${onHand} left, so the quantity is now ${onHand}.`
+      );
+      qty = onHand;
+    }
+    lines.push({
+      id,
+      brand: p.brand,
+      name: p.name,
+      size: p.size,
+      option: isBox ? 'box' : 'single',
+      optionLabel: isBox ? `Box of ${p.box_of || 25}` : 'Single',
+      unit: money(unit),
+      qty,
+      lineTotal: money(unit * qty),
+    });
+  }
+  const subtotal = money(lines.reduce((s, l) => s + l.lineTotal, 0));
+  return { lines, subtotal, removed, notes };
+}
+
 function telegramText(order) {
+  const pickup = order.fulfilment === 'pickup';
   const lines = order.items
     .map(
       (i) =>
@@ -192,20 +245,26 @@ function telegramText(order) {
     )
     .join('\n');
   return [
-    `🥃 <b>NEW ORDER ${escHtml(order.id)}</b>`,
+    `🥃 <b>NEW ORDER ${escHtml(order.id)}</b>${pickup ? ' · PICK UP' : ''}`,
     `${escHtml(order.customer.given)} ${escHtml(order.customer.family)} · ${escHtml(order.customer.phone)}`,
     ``,
     lines,
     ``,
     `Subtotal: $${order.subtotal.toFixed(2)}`,
-    `Delivery: $${order.delivery.fee.toFixed(2)} (${order.delivery.km} km, ~${order.delivery.minutes} min by Grab)`,
+    pickup
+      ? `Pick up at the lounge, no delivery fee`
+      : `Delivery: $${order.delivery.fee.toFixed(2)} (${order.delivery.km} km, ~${order.delivery.minutes} min by Grab)`,
     `<b>Total: $${order.total.toFixed(2)}</b>`,
     ``,
-    `📍 <b>${escHtml(order.delivery.address)}</b>`,
-    order.delivery.lat
-      ? `Pin: ${order.delivery.lat.toFixed(6)}, ${order.delivery.lon.toFixed(6)} — drop this pin in GrabMaps`
-      : `No pin — use the address above`,
-    order.delivery.landmark ? `Landmark: ${escHtml(order.delivery.landmark)}` : '',
+    pickup
+      ? `🏪 <b>PICK UP AT THE LOUNGE</b>`
+      : `📍 <b>${escHtml(order.delivery.address)}</b>`,
+    pickup
+      ? ''
+      : order.delivery.lat
+        ? `Pin: ${order.delivery.lat.toFixed(6)}, ${order.delivery.lon.toFixed(6)} — drop this pin in GrabMaps`
+        : `No pin — use the address above`,
+    !pickup && order.delivery.landmark ? `Landmark: ${escHtml(order.delivery.landmark)}` : '',
     ``,
     order.payment.configured
       ? `Payment: QR shown to the customer. Mark it paid in the admin once the money lands.`
@@ -266,6 +325,7 @@ function publicOrder(o) {
     id: o.id,
     createdAt: o.createdAt,
     status: o.status,
+    fulfilment: o.fulfilment || 'delivery',
     items: (o.items || []).map((i) => ({
       brand: i.brand,
       name: i.name,
@@ -349,7 +409,7 @@ export default async (req) => {
           payee: process.env.KHQR_PAYEE_NAME || 'Cigar Connection',
         },
         pickup: {
-          label: process.env.PICKUP_LABEL || 'Cigar Connection — upstairs at Paparazzi, Riverside',
+          label: process.env.PICKUP_LABEL || 'Cigar Connection, upstairs at Paparazzi, Riverside',
           lat: CFG.shopLat,
           lon: CFG.shopLon,
         },
@@ -419,16 +479,26 @@ export default async (req) => {
       return json(q.ok ? 200 : 422, q);
     }
 
+    // What the cart is worth right now. The cart page and the checkout both ask
+    // this before showing a total, so a price edited in the admin appears before
+    // the order is placed and the page cannot disagree with the charge.
+    if (path === 'cart' && method === 'POST') {
+      const body = await req.json().catch(() => ({}));
+      const cat = await catalogue();
+      return json(200, repriceCart(body.cart, cat.products));
+    }
+
     if (path === 'checkout' && method === 'POST') {
       const body = await req.json().catch(() => ({}));
       const given = String(body.given || '').trim();
       const family = String(body.family || '').trim();
       const phone = String(body.phone || '').replace(/[^\d+]/g, '');
+      const fulfilment = body.fulfilment === 'pickup' ? 'pickup' : 'delivery';
       const address = String(body.address || '').trim();
       const landmark = String(body.landmark || '').trim();
       if (!given || !family) return json(400, { error: 'Please enter your first and last name.' });
       if (phone.replace(/\D/g, '').length < 8) return json(400, { error: 'Please enter a phone number we can reach you on.' });
-      if (address.length < 6) return json(400, { error: 'Please enter your delivery address.' });
+      if (fulfilment === 'delivery' && address.length < 6) return json(400, { error: 'Please enter your delivery address.' });
       if (body.ageConfirmed !== true) return json(400, { error: 'Please confirm you are 18 or older.' });
 
       const cat = await catalogue();
@@ -440,26 +510,29 @@ export default async (req) => {
         });
       }
 
-      const lat = body.lat == null ? NaN : Number(body.lat);
-      const lon = body.lon == null ? NaN : Number(body.lon);
-      const q = await quote({ address, lat, lon });
-      if (!q.ok) return json(422, { error: q.message, reason: q.reason });
+      // Pickup has no fare to quote: the order is collected at the lounge.
+      const pickupLabel = process.env.PICKUP_LABEL || 'Cigar Connection, upstairs at Paparazzi, Riverside';
+      let q;
+      if (fulfilment === 'pickup') {
+        q = { ok: true, fee: 0, km: 0, minutes: 0, lat: CFG.shopLat, lon: CFG.shopLon };
+      } else {
+        const lat = body.lat == null ? NaN : Number(body.lat);
+        const lon = body.lon == null ? NaN : Number(body.lon);
+        q = await quote({ address, lat, lon });
+        if (!q.ok) return json(422, { error: q.message, reason: q.reason });
+      }
 
       const order = {
         id: orderId(),
         createdAt: new Date().toISOString(),
         status: 'awaiting_payment',
+        fulfilment,
         ageConfirmed: true,
         customer: { given, family, phone },
-        delivery: {
-          address,
-          landmark,
-          lat: q.lat,
-          lon: q.lon,
-          km: q.km,
-          minutes: q.minutes,
-          fee: q.fee,
-        },
+        delivery:
+          fulfilment === 'pickup'
+            ? { address: pickupLabel, landmark, lat: CFG.shopLat, lon: CFG.shopLon, km: 0, minutes: 0, fee: 0 }
+            : { address, landmark, lat: q.lat, lon: q.lon, km: q.km, minutes: q.minutes, fee: q.fee },
         items: priced.items,
         subtotal: priced.subtotal,
         total: money(priced.subtotal + q.fee),
@@ -474,6 +547,7 @@ export default async (req) => {
           id: order.id,
           createdAt: order.createdAt,
           status: order.status,
+          fulfilment: order.fulfilment,
           total: order.total,
           subtotal: order.subtotal,
           delivery: { fee: order.delivery.fee, km: order.delivery.km, minutes: order.delivery.minutes },

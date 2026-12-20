@@ -9,7 +9,7 @@
 // After the order is placed the id and phone are kept in sessionStorage, so a
 // refresh or a phone call in between does not lose the confirmation screen, and
 // the screen follows the order's status on its own.
-import { api, cartSubtotal, clearCart, getCart, money, showError, hideError } from './store.js';
+import { api, cartSubtotal, clearCart, getCart, money, replaceCart, showError, hideError } from './store.js';
 
 const root = document.getElementById('checkout-root');
 const esc = (s) =>
@@ -26,6 +26,8 @@ const state = {
   quoting: false,
   placing: false,
   values: {},
+  fulfilment: 'delivery', // 'delivery' by Grab, or 'pickup' at the lounge
+  notes: [], // what the last re-price changed, said plainly to the customer
   done: null, // { order, payment: { configured }, notified }
   phone: null, // the number given on the order, needed to read it back
   poll: null,
@@ -51,7 +53,8 @@ function recalledOrder() {
 
 function summaryHtml(extra = '') {
   const subtotal = cartSubtotal(state.cart);
-  const fee = state.quote ? state.quote.fee : null;
+  const pickup = state.fulfilment === 'pickup';
+  const fee = pickup ? 0 : state.quote ? state.quote.fee : null;
   const total = fee == null ? subtotal : Math.round((subtotal + fee) * 100) / 100;
   return `
     <div class="panel" id="summary-panel">
@@ -66,22 +69,31 @@ function summaryHtml(extra = '') {
           .join('')}
       </ul>
       <div class="summary-line"><span>Subtotal</span><span>${money(subtotal)}</span></div>
-      <div class="summary-line"><span>Delivery${state.quote ? ` <span class="mono">${state.quote.km} km · ~${state.quote.minutes} min</span>` : ''}</span>
-        <span>${fee == null ? 'Told when we know your address' : money(fee)}</span></div>
+      <div class="summary-line"><span>${pickup ? 'Pick up at the lounge' : `Delivery${state.quote ? ` <span class="mono">${state.quote.km} km · ~${state.quote.minutes} min</span>` : ''}`}</span>
+        <span>${pickup ? 'Free' : fee == null ? 'Told when we know your address' : money(fee)}</span></div>
       <div class="summary-line total"><span>Total</span><span>${money(total)}</span></div>
-      ${state.quote ? `<p class="hint" style="font-size:12px;color:var(--muted)">${esc(state.quote.note || '')}</p>` : ''}
+      ${!pickup && state.quote ? `<p class="hint" style="font-size:12px;color:var(--muted)">${esc(state.quote.note || '')}</p>` : ''}
       ${extra}
     </div>`;
+}
+
+// What the button says: the number the customer is about to agree to.
+function placeLabel() {
+  const subtotal = cartSubtotal(state.cart);
+  if (state.fulfilment === 'pickup') return `Place order · ${money(subtotal)}`;
+  return state.quote ? `Place order · ${money(subtotal + state.quote.fee)}` : 'Place order';
 }
 
 function formHtml() {
   const subtotal = cartSubtotal(state.cart);
   const short = Math.max(0, (state.cfg?.minOrder || 20) - subtotal);
+  const pickup = state.fulfilment === 'pickup';
   return `
   <div class="checkout-grid">
     <form class="panel" id="details-form" novalidate>
       <h2>Your details</h2>
       <div id="form-error" class="form-error" hidden></div>
+      ${(state.notes || []).map((n) => `<div class="notice notice--warn">${esc(n)}</div>`).join('')}
 
       <div class="field--row">
         <div class="field">
@@ -102,6 +114,21 @@ function formHtml() {
       </div>
 
       <div class="field">
+        <label>Delivery or pickup</label>
+        <div class="fulfil-row">
+          <button type="button" class="fulfil-btn ${pickup ? '' : 'is-on'}" data-fulfil="delivery" aria-pressed="${pickup ? 'false' : 'true'}">Deliver by Grab</button>
+          <button type="button" class="fulfil-btn ${pickup ? 'is-on' : ''}" data-fulfil="pickup" aria-pressed="${pickup ? 'true' : 'false'}">Pick up at the lounge</button>
+        </div>
+      </div>
+
+      ${
+        pickup
+          ? `<div class="notice" id="pickup-note">
+              <strong>Pick up at the lounge:</strong> ${esc(state.cfg?.pickup?.label || 'Cigar Connection, upstairs at Paparazzi, Riverside')}
+              <br /><span class="hint">We will call you on the number above when the order is packed.</span>
+            </div>`
+          : `
+      <div class="field">
         <label for="address">Delivery address</label>
         <textarea id="address" name="address" required
           placeholder="e.g. N28, Street 01, Borey Sambath Meanheng 3, Niroth, Chbar Ampov"></textarea>
@@ -121,7 +148,8 @@ function formHtml() {
           <span class="pin-value" id="pin-value">No pin yet — the address is enough</span>
         </div>
         <span class="hint">A pin makes the delivery quicker and the fare more exact.</span>
-      </div>
+      </div>`
+      }
 
       ${
         short > 0
@@ -136,7 +164,7 @@ function formHtml() {
       </div>
 
       <button class="btn btn--wide" type="submit" id="place" ${short > 0 ? 'disabled' : ''}>
-        Place order ${state.quote ? '· ' + money(cartSubtotal(state.cart) + state.quote.fee) : ''}
+        ${placeLabel()}
       </button>
       <p class="hint" style="margin-top:10px">Nothing is charged until you scan the QR on the next screen.</p>
     </form>
@@ -147,7 +175,9 @@ function formHtml() {
 function statusBanner(o) {
   switch (o.status) {
     case 'paid':
-      return `<div class="notice" id="status-banner">✅ <strong>Payment received.</strong> The lounge is packing your order now.</div>`;
+      return o.fulfilment === 'pickup'
+        ? `<div class="notice" id="status-banner">✅ <strong>Payment received.</strong> The lounge is packing your order and will call you when it is ready to collect.</div>`
+        : `<div class="notice" id="status-banner">✅ <strong>Payment received.</strong> The lounge is packing your order now.</div>`;
     case 'delivering':
       return `<div class="notice" id="status-banner">🛵 <strong>On its way.</strong> The driver will call the number you gave.</div>`;
     case 'delivered':
@@ -221,7 +251,7 @@ function paymentHtml() {
       <h2>Order ${esc(o.id)}</h2>
       <ul class="summary-items">${items}</ul>
       <div class="summary-line"><span>Subtotal</span><span>${money(o.subtotal)}</span></div>
-      <div class="summary-line"><span>Delivery <span class="mono">${o.delivery.km} km · ~${o.delivery.minutes} min</span></span><span>${money(o.delivery.fee)}</span></div>
+      <div class="summary-line"><span>${o.fulfilment === 'pickup' ? 'Pick up at the lounge' : `Delivery <span class="mono">${o.delivery.km} km · ~${o.delivery.minutes} min</span>`}</span><span>${o.fulfilment === 'pickup' ? 'Free' : money(o.delivery.fee)}</span></div>
       <div class="summary-line total"><span>Total</span><span>${money(o.total)}</span></div>
       <p class="hint" style="margin-top:14px">Keep this number: <b>${esc(o.id)}</b>.
         ${state.done.notified === false ? 'The lounge has not been messaged automatically — please call if you have not heard back shortly.' : 'The lounge has been notified.'}</p>
@@ -340,7 +370,17 @@ function bindForm() {
   const pinEl = document.getElementById('pin-value');
   const ageEl = document.getElementById('age');
 
-  document.getElementById('use-location').addEventListener('click', () => {
+  // Delivery or pickup: the form is redrawn from state, so what was typed stays.
+  document.querySelectorAll('[data-fulfil]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const next = btn.dataset.fulfil === 'pickup' ? 'pickup' : 'delivery';
+      if (next === state.fulfilment) return;
+      state.fulfilment = next;
+      render();
+    });
+  });
+
+  if (document.getElementById('use-location')) document.getElementById('use-location').addEventListener('click', () => {
     if (!navigator.geolocation) {
       pinEl.textContent = 'This phone cannot share a location. The address is enough.';
       return;
@@ -362,17 +402,19 @@ function bindForm() {
   // Quote the delivery as soon as we can — on leaving the address field, or when
   // a pin arrives. Debounced so typing does not fire a lookup per letter.
   let timer = null;
-  address.addEventListener('blur', () => quoteFee());
-  address.addEventListener('input', () => {
-    clearTimeout(timer);
-    timer = setTimeout(() => {
-      if (address.value.trim().length > 10) quoteFee();
-    }, 900);
-  });
+  if (address) {
+    address.addEventListener('blur', () => quoteFee());
+    address.addEventListener('input', () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        if (address.value.trim().length > 10) quoteFee();
+      }, 900);
+    });
+  }
 
   ['given','family','phone','address','landmark'].forEach((id) => {
     const el = document.getElementById(id);
-    el.addEventListener('input', () => { state.values[id] = el.value; });
+    if (el) el.addEventListener('input', () => { state.values[id] = el.value; });
   });
   ageEl.addEventListener('change', () => { state.values.age = ageEl.checked; });
 
@@ -382,11 +424,13 @@ function bindForm() {
     const given = document.getElementById('given').value.trim();
     const family = document.getElementById('family').value.trim();
     const phone = document.getElementById('phone').value.trim();
-    const addr = address.value.trim();
-    const landmark = document.getElementById('landmark').value.trim();
+    const pickup = state.fulfilment === 'pickup';
+    const addr = address ? address.value.trim() : '';
+    const landmarkEl = document.getElementById('landmark');
+    const landmark = landmarkEl ? landmarkEl.value.trim() : '';
     if (!given || !family) return showError(errEl, 'Please enter your first and last name.');
     if (phone.replace(/\D/g, '').length < 8) return showError(errEl, 'Please enter a phone number we can reach you on.');
-    if (addr.length < 6) return showError(errEl, 'Please enter your delivery address.');
+    if (!pickup && addr.length < 6) return showError(errEl, 'Please enter your delivery address.');
     if (!ageEl.checked) return showError(errEl, 'Please confirm you are 18 or older.');
 
     const btn = document.getElementById('place');
@@ -399,10 +443,11 @@ function bindForm() {
           given,
           family,
           phone,
+          fulfilment: state.fulfilment,
           address: addr,
           landmark,
-          lat: state.pin?.lat,
-          lon: state.pin?.lon,
+          lat: pickup ? undefined : state.pin?.lat,
+          lon: pickup ? undefined : state.pin?.lon,
           ageConfirmed: true,
           cart: state.cart.map((l) => ({ id: l.id, qty: l.qty, option: l.option })),
         }),
@@ -416,13 +461,14 @@ function bindForm() {
       startPolling();
     } catch (err) {
       btn.disabled = false;
-      btn.textContent = 'Place order';
+      btn.textContent = placeLabel();
       showError(errEl, err.message || 'The order could not be placed.');
     }
   });
 }
 
 async function quoteFee() {
+  if (state.fulfilment === 'pickup') return; // nothing to quote: collected at the lounge
   const address = document.getElementById('address')?.value.trim() || '';
   const key = `${address}|${state.pin?.lat || ''}|${state.pin?.lon || ''}`;
   if (state.quoting || (state.quote && state.quoteFor === key)) return;
@@ -442,7 +488,7 @@ async function quoteFee() {
     const btn = document.getElementById('place');
     if (btn) {
       const short = Math.max(0, (state.cfg?.minOrder || 20) - cartSubtotal(state.cart));
-      btn.textContent = short > 0 ? 'Place order' : `Place order · ${money(cartSubtotal(state.cart) + q.fee)}`;
+      btn.textContent = short > 0 ? 'Place order' : placeLabel();
     }
   } catch (err) {
     state.quote = null;
@@ -460,6 +506,22 @@ async function quoteFee() {
     state.cfg = await api('config');
   } catch {
     state.cfg = { minOrder: 20 };
+  }
+
+  // Prices and stock come from the server before the form is drawn: a price
+  // changed in the admin since the cigar was added shows up here, before the
+  // order, not after it.
+  if (state.cart.length) {
+    try {
+      const res = await api('cart', {
+        method: 'POST',
+        body: JSON.stringify({ cart: state.cart.map((l) => ({ id: l.id, qty: l.qty, option: l.option, name: l.name })) }),
+      });
+      state.cart = replaceCart(res.lines);
+      state.notes = res.notes || [];
+    } catch {
+      /* keep the cart as it is — the server prices it again when the order is placed */
+    }
   }
   // A refreshed or reopened tab with an empty cart: if there is an order from
   // this session, bring its confirmation screen back.

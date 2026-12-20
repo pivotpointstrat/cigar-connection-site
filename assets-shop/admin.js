@@ -55,21 +55,22 @@ function orderRow(o) {
   const items = o.items
     .map((i) => `${i.qty} × ${esc(i.brand)} ${esc(i.name)} <span class="mono">${esc(i.size || '')} · ${esc(i.optionLabel)}</span> — ${money(i.lineTotal)}`)
     .join('<br />');
-  const pin = o.delivery.lat ? `${o.delivery.lat.toFixed(6)}, ${o.delivery.lon.toFixed(6)}` : '';
+  const pickup = o.fulfilment === 'pickup';
+  const pin = !pickup && o.delivery.lat ? `${o.delivery.lat.toFixed(6)}, ${o.delivery.lon.toFixed(6)}` : '';
   return `
   <tr>
     <td>
       <strong>${esc(o.id)}</strong><br />
       <span class="mono">${stamp}</span><br />
-      <span class="status-pill" data-s="${esc(o.status)}">${esc(o.status.replace('_', ' '))}</span>${claimNote}
+      <span class="status-pill" data-s="${esc(o.status)}">${esc(o.status.replace('_', ' '))}</span>${pickup ? ' <span class="tag-low">pick up</span>' : ''}${claimNote}
     </td>
     <td>${esc(o.customer.given)} ${esc(o.customer.family)}<br />
       <a href="tel:${esc(o.customer.phone)}">${esc(o.customer.phone)}</a></td>
-    <td>${items}<br /><span class="mono">Subtotal ${money(o.subtotal)} · Delivery ${money(o.delivery.fee)} (${o.delivery.km} km) · <b>Total ${money(o.total)}</b></span></td>
+    <td>${items}<br /><span class="mono">Subtotal ${money(o.subtotal)} · ${pickup ? 'Pick up' : `Delivery ${money(o.delivery.fee)} (${o.delivery.km} km)`} · <b>Total ${money(o.total)}</b></span></td>
     <td>
-      ${esc(o.delivery.address)}
-      ${o.delivery.landmark ? `<br /><span class="mono">Landmark: ${esc(o.delivery.landmark)}</span>` : ''}
-      ${pin ? `<br /><span class="mono" id="pin-${esc(o.id)}">${pin}</span>
+      ${pickup ? '<span class="tag-low">PICK UP AT THE LOUNGE</span><br />' : ''}${esc(o.delivery.address)}
+      ${!pickup && o.delivery.landmark ? `<br /><span class="mono">Landmark: ${esc(o.delivery.landmark)}</span>` : ''}
+      ${pickup ? '' : pin ? `<br /><span class="mono" id="pin-${esc(o.id)}">${pin}</span>
                <button class="btn btn--ghost btn--small" data-copy="${pin}">Copy pin</button>
                <br /><span class="mono">Drop this pin in GrabMaps</span>` : '<br /><span class="mono">No pin — use the address</span>'}
       <br /><button class="btn btn--ghost btn--small" data-copy="${esc(o.delivery.address.replace(/"/g, '&quot;'))}">Copy address</button>
