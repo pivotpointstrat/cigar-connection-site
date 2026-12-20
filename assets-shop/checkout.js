@@ -63,7 +63,7 @@ function summaryHtml(extra = '') {
     : outside
       ? 'Delivery outside Phnom Penh'
       : `Delivery in Phnom Penh${state.quote ? ` <span class="mono">${state.quote.km} km</span>` : ''}`;
-  const value = pickup ? 'Free' : fee == null ? 'Shown once we know the address' : money(fee);
+  const value = pickup ? 'Free' : money(fee);
   return `
     <div class="panel" id="summary-panel">
       <h2>Your order</h2>
@@ -92,7 +92,7 @@ const feeOut = () => Number(state.cfg?.outsideFee ?? 7);
 function feeNow() {
   if (state.fulfilment === 'pickup') return 0;
   if (state.fulfilment === 'outside') return feeOut();
-  return state.quote ? state.quote.fee : null;
+  return feeIn(); // flat, the same for every Phnom Penh address; the quote only checks the 15 km
 }
 
 // What the button says: the number the customer is about to agree to.
