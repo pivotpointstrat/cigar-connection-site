@@ -1,0 +1,84 @@
+/* Parchment theme for the shop, the cart and the checkout.
+ *
+ * The shop wears the client's print palette: a cream field with dark brown
+ * line art, the same as their promo posters. It is the opposite end of the
+ * scale from the black-and-gold look that the brochure pages (and the
+ * competition) use, so nobody can mistake the two shops for one brand.
+ *
+ * Loaded after shop.css, on shop.html, cart.html and checkout.html only.
+ * The header and the footer stay dark: the theme is scoped to .shop-wrap, so
+ * the custom properties die at the edge of <main> and the site chrome keeps
+ * its root colours. The admin is not themed at all.
+ */
+
+body.theme-parchment {
+  background: #efe4cf;
+  color: #2b2018;
+}
+
+body.theme-parchment .shop-wrap {
+  /* Paper, not charcoal: the form fields get the lightest sheet. */
+  --ink: #fffdf6;
+  --charcoal: #dfd0b3;
+  --panel: #f8f1e3;
+  --panel-2: #f2e8d4;
+
+  /* The lounge's own browns. */
+  --cedar: #7a4a35;
+  --tobacco: #e9dcc2;
+  --walnut: #5b4332;
+
+  /* Accent ink is the brick, not the brass: brass is for hairlines only. */
+  --brass: #7a4a35;
+  --brass-soft: #8a573d;
+
+  /* Strong text and body text both go dark on the cream. */
+  --parchment: #2b2018;
+  --parchment-ink: #2b2018;
+  --cream: #2b2018;
+  --muted: #6b5a4a;
+  --ember: #a34e21;
+  --line: #d8c9ad;
+
+  color: var(--cream);
+}
+
+/* The gold washes that shop.css hard-codes become warm brown washes. */
+body.theme-parchment .notice { background: rgba(122, 74, 53, .06); }
+body.theme-parchment .notice strong { color: #6a3d2a; }
+body.theme-parchment .notice--warn { background: rgba(163, 78, 33, .10); }
+
+/* Cards: the placeholder gradient is the same two variables, now paper. */
+body.theme-parchment .card-media { background: linear-gradient(150deg, var(--tobacco), var(--charcoal)); }
+body.theme-parchment .card-media .monogram { color: rgba(122, 74, 53, .5); }
+body.theme-parchment .card-sold { background: rgba(43, 32, 24, .58); }
+
+/* Buttons: dark brown on cream. The brass button of the brochure site would
+   read as gold trim on a black page, which is the look we are leaving. */
+body.theme-parchment .btn { --btn-bg: #2b2018; --btn-ink: #f7eedb; }
+body.theme-parchment .btn:hover { --btn-bg: #43301f; filter: none; }
+body.theme-parchment .btn--ghost { --btn-bg: transparent; --btn-ink: #2b2018; border-color: var(--line); }
+body.theme-parchment .btn--ghost:hover { background: rgba(122, 74, 53, .08); }
+body.theme-parchment .btn--sold { --btn-bg: #e6d7ba; --btn-ink: #6b5a4a; }
+
+/* Forms: a white-ish sheet on the cream, so the fields still read as fields. */
+body.theme-parchment .shop-tools input[type="search"],
+body.theme-parchment .shop-tools select,
+body.theme-parchment .field input,
+body.theme-parchment .field textarea,
+body.theme-parchment .field select,
+body.theme-parchment .pay-confirm input {
+  background: var(--ink);
+  color: var(--cream);
+}
+body.theme-parchment ::placeholder { color: #9a8a77; opacity: 1; }
+body.theme-parchment .fulfil-btn.is-on { background: rgba(122, 74, 53, .12); }
+
+body.theme-parchment .form-error {
+  border-color: rgba(150, 60, 35, .45);
+  background: rgba(150, 60, 35, .08);
+  color: #5a2a18;
+}
+body.theme-parchment .pay-amount { background: rgba(122, 74, 53, .06); }
+body.theme-parchment .qr-box { box-shadow: 0 0 0 1px var(--line); }
+body.theme-parchment .pin-value { color: var(--muted); }
