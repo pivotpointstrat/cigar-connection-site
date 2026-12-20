@@ -62,10 +62,12 @@ function orderRow(o) {
     <td>
       <strong>${esc(o.id)}</strong><br />
       <span class="mono">${stamp}</span><br />
-      <span class="status-pill" data-s="${esc(o.status)}">${esc(o.status.replace('_', ' '))}</span>${pickup ? ' <span class="tag-low">pick up</span>' : ''}${claimNote}
+      <span class="status-pill" data-s="${esc(o.status)}">${esc(o.status.replace('_', ' '))}</span>${pickup ? ' <span class="tag-low">pick up</span>' : ''}${o.receiptEmailed ? ' <span class="tag-low">receipt sent</span>' : ''}${claimNote}
     </td>
     <td>${esc(o.customer.given)} ${esc(o.customer.family)}<br />
-      <a href="tel:${esc(o.customer.phone)}">${esc(o.customer.phone)}</a></td>
+      <a href="tel:${esc(o.customer.phone)}">${esc(o.customer.phone)}</a>${
+        o.customer.email ? `<br /><a href="mailto:${esc(o.customer.email)}">${esc(o.customer.email)}</a>` : ''
+      }</td>
     <td>${items}<br /><span class="mono">Subtotal ${money(o.subtotal)} · ${pickup ? 'Pick up' : `Delivery ${money(o.delivery.fee)} (${o.delivery.km} km)`} · <b>Total ${money(o.total)}</b></span></td>
     <td>
       ${pickup ? '<span class="tag-low">PICK UP AT THE LOUNGE</span><br />' : ''}${esc(o.delivery.address)}

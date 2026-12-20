@@ -114,6 +114,12 @@ function formHtml() {
       </div>
 
       <div class="field">
+        <label for="email">Email (optional)</label>
+        <input id="email" name="email" type="email" inputmode="email" autocomplete="email" placeholder="you@example.com" />
+        <span class="hint">We email your receipt, then tell you when the payment lands and when the order is on its way.</span>
+      </div>
+
+      <div class="field">
         <label>Delivery or pickup</label>
         <div class="fulfil-row">
           <button type="button" class="fulfil-btn ${pickup ? '' : 'is-on'}" data-fulfil="delivery" aria-pressed="${pickup ? 'false' : 'true'}">Deliver by Grab</button>
@@ -255,8 +261,18 @@ function paymentHtml() {
       <div class="summary-line total"><span>Total</span><span>${money(o.total)}</span></div>
       <p class="hint" style="margin-top:14px">Keep this number: <b>${esc(o.id)}</b>.
         ${state.done.notified === false ? 'The lounge has not been messaged automatically — please call if you have not heard back shortly.' : 'The lounge has been notified.'}</p>
+      ${receiptLine(o)}
     </div>
   </div>`;
+}
+
+// Says where the receipt went, when the customer gave an address for it.
+function receiptLine(o) {
+  const email = (o.customer && o.customer.email) || state.email || '';
+  if (!email) return '';
+  return state.done.receiptEmailed
+    ? `<p class="hint">Receipt emailed to <b>${esc(email)}</b>. We will email you again when the payment lands and when the order is on its way.</p>`
+    : `<p class="hint">We will email updates to <b>${esc(email)}</b>.</p>`;
 }
 
 function render() {
@@ -412,7 +428,7 @@ function bindForm() {
     });
   }
 
-  ['given','family','phone','address','landmark'].forEach((id) => {
+  ['given','family','phone','email','address','landmark'].forEach((id) => {
     const el = document.getElementById(id);
     if (el) el.addEventListener('input', () => { state.values[id] = el.value; });
   });
@@ -424,12 +440,14 @@ function bindForm() {
     const given = document.getElementById('given').value.trim();
     const family = document.getElementById('family').value.trim();
     const phone = document.getElementById('phone').value.trim();
+    const email = (document.getElementById('email')?.value || '').trim();
     const pickup = state.fulfilment === 'pickup';
     const addr = address ? address.value.trim() : '';
     const landmarkEl = document.getElementById('landmark');
     const landmark = landmarkEl ? landmarkEl.value.trim() : '';
     if (!given || !family) return showError(errEl, 'Please enter your first and last name.');
     if (phone.replace(/\D/g, '').length < 8) return showError(errEl, 'Please enter a phone number we can reach you on.');
+    if (email && !/^\S+@\S+\.\S+$/.test(email)) return showError(errEl, 'That email address does not look right.');
     if (!pickup && addr.length < 6) return showError(errEl, 'Please enter your delivery address.');
     if (!ageEl.checked) return showError(errEl, 'Please confirm you are 18 or older.');
 
@@ -443,6 +461,7 @@ function bindForm() {
           given,
           family,
           phone,
+          email,
           fulfilment: state.fulfilment,
           address: addr,
           landmark,
@@ -454,6 +473,7 @@ function bindForm() {
       });
       state.done = res;
       state.phone = phone;
+      state.email = email || null;
       rememberOrder(res.order.id, phone);
       clearCart();
       window.scrollTo({ top: 0, behavior: 'smooth' });

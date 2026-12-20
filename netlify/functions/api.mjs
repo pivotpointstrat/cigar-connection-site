@@ -305,6 +305,146 @@ function notifyOwner(order) {
   return sendTelegram(telegramText(order));
 }
 
+// ── customer email ──────────────────────────────────────────────────────────
+// A courtesy, never a dependency. The order is written down and the lounge is
+// told before any of this runs; a failed send is logged and the order stands.
+const MAIL_KEY = process.env.RESEND_API_KEY;
+const MAIL_FROM = process.env.RESEND_FROM || 'Cigar Connection <orders@cigarconnectionpp.com>';
+const LOUNGE_PHONE = process.env.LOUNGE_PHONE || '+855 31 777 2840';
+const LOUNGE_ADDRESS = '179 E0 Preah Sisowath Quay, Phnom Penh';
+const SITE_URL = 'https://cigarconnectionpp.com';
+const isEmail = (v) => /^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(String(v || '').trim());
+
+function orderLines(order) {
+  const rows = order.items.map(
+    (i) => `  ${i.qty} x ${i.brand} ${i.name} (${i.size || ''}${i.optionLabel ? ', ' + i.optionLabel : ''})   $${i.lineTotal.toFixed(2)}`
+  );
+  const out = [...rows, '', `Subtotal: $${order.subtotal.toFixed(2)}`];
+  if (order.fulfilment === 'pickup') out.push('Pick up at the lounge: free');
+  else out.push(`Delivery: $${order.delivery.fee.toFixed(2)} (${order.delivery.km} km)`);
+  out.push(`Total: $${order.total.toFixed(2)}`);
+  return out.join('\n');
+}
+
+function whereText(order) {
+  if (order.fulfilment === 'pickup') return `Pick up at: ${order.delivery.address}`;
+  const bits = [`Deliver to: ${order.delivery.address}`];
+  if (order.delivery.landmark) bits.push(`Landmark: ${order.delivery.landmark}`);
+  return bits.join('\n');
+}
+
+function signOff() {
+  return `\nCigar Connection\n${LOUNGE_ADDRESS}\nLounge: ${LOUNGE_PHONE}`;
+}
+
+function receiptEmail(order) {
+  return {
+    subject: `Order ${order.id} received`,
+    text: [
+      `Thanks ${order.customer.given},`,
+      ``,
+      `We have your order ${order.id}. It is held for payment.`,
+      ``,
+      orderLines(order),
+      ``,
+      whereText(order),
+      ``,
+      `To pay, open the checkout on the same phone that placed the order and scan the QR:`,
+      `${SITE_URL}/checkout.html`,
+      ``,
+      `If the QR has gone, call the lounge on ${LOUNGE_PHONE} and quote ${order.id}.`,
+      ``,
+      `We will email you when the payment lands and when the order is on its way.`,
+      signOff(),
+    ].join('\n'),
+  };
+}
+
+function statusEmail(order, status) {
+  const pickup = order.fulfilment === 'pickup';
+  const who = order.customer.given;
+  switch (status) {
+    case 'paid':
+      return {
+        subject: `Payment received for ${order.id}`,
+        text: [
+          `Thanks ${who},`,
+          ``,
+          pickup
+            ? `We have your payment. The lounge is packing your order and will call you on ${order.customer.phone} when it is ready to collect at ${order.delivery.address}.`
+            : `We have your payment. The lounge is packing your order now and the driver will call you on ${order.customer.phone}.`,
+          ``,
+          `Total paid: $${order.total.toFixed(2)}`,
+          signOff(),
+        ].join('\n'),
+      };
+    case 'delivering':
+      return {
+        subject: `Your order ${order.id} is on its way`,
+        text: [
+          `Thanks ${who},`,
+          ``,
+          `Your order is with the driver.`,
+          order.delivery.km ? `About ${order.delivery.km} km, roughly ${order.delivery.minutes} min by Grab.` : '',
+          whereText(order),
+          ``,
+          `The driver will call ${order.customer.phone}.`,
+          signOff(),
+        ].join('\n'),
+      };
+    case 'delivered':
+      return {
+        subject: `Your order ${order.id} has arrived`,
+        text: [
+          `Thanks ${who},`,
+          ``,
+          `Order ${order.id} has been delivered. Enjoy it.`,
+          ``,
+          `If anything is not right, call the lounge on ${LOUNGE_PHONE} and quote ${order.id}.`,
+          signOff(),
+        ].join('\n'),
+      };
+    case 'cancelled':
+      return {
+        subject: `Your order ${order.id} was cancelled`,
+        text: [
+          `Thanks ${who},`,
+          ``,
+          `Order ${order.id} was cancelled and nothing is owed.`,
+          `If this was not expected, call the lounge on ${LOUNGE_PHONE}.`,
+          signOff(),
+        ].join('\n'),
+      };
+    default:
+      return null;
+  }
+}
+
+async function sendEmail(to, subject, text) {
+  if (!MAIL_KEY || !isEmail(to) || !subject) return false;
+  try {
+    const r = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${MAIL_KEY}`, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        from: MAIL_FROM,
+        to: [String(to).trim()],
+        subject,
+        text,
+        html: `<div style="font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.55;color:#1b1b1b">${escHtml(text).replace(/\n/g, '<br />')}</div>`,
+      }),
+    });
+    if (!r.ok) {
+      console.error('email send failed', r.status, (await r.text()).slice(0, 200));
+      return false;
+    }
+    return true;
+  } catch (err) {
+    console.error('email send error', err && err.message);
+    return false;
+  }
+}
+
 // The customer pressed "I have paid". Nothing is confirmed by this on its own:
 // it wakes the lounge up so someone looks at the bank and marks the order paid.
 function claimText(order) {
@@ -337,7 +477,7 @@ function publicOrder(o) {
     subtotal: o.subtotal,
     delivery: { fee: o.delivery.fee, km: o.delivery.km, minutes: o.delivery.minutes },
     total: o.total,
-    customer: { given: o.customer.given },
+    customer: { given: o.customer.given, email: o.customer.email || '' },
     ageConfirmed: !!o.ageConfirmed,
     payment: {
       configured: !!(o.payment && o.payment.configured),
@@ -493,11 +633,13 @@ export default async (req) => {
       const given = String(body.given || '').trim();
       const family = String(body.family || '').trim();
       const phone = String(body.phone || '').replace(/[^\d+]/g, '');
+      const email = String(body.email || '').trim();
       const fulfilment = body.fulfilment === 'pickup' ? 'pickup' : 'delivery';
       const address = String(body.address || '').trim();
       const landmark = String(body.landmark || '').trim();
       if (!given || !family) return json(400, { error: 'Please enter your first and last name.' });
       if (phone.replace(/\D/g, '').length < 8) return json(400, { error: 'Please enter a phone number we can reach you on.' });
+      if (email && !isEmail(email)) return json(400, { error: 'That email address does not look right.' });
       if (fulfilment === 'delivery' && address.length < 6) return json(400, { error: 'Please enter your delivery address.' });
       if (body.ageConfirmed !== true) return json(400, { error: 'Please confirm you are 18 or older.' });
 
@@ -528,7 +670,7 @@ export default async (req) => {
         status: 'awaiting_payment',
         fulfilment,
         ageConfirmed: true,
-        customer: { given, family, phone },
+        customer: { given, family, phone, email },
         delivery:
           fulfilment === 'pickup'
             ? { address: pickupLabel, landmark, lat: CFG.shopLat, lon: CFG.shopLon, km: 0, minutes: 0, fee: 0 }
@@ -542,6 +684,18 @@ export default async (req) => {
       await store.setJSON(`order:${order.id}`, order);
       const notified = await notifyOwner(order);
 
+      // The receipt goes out only if the customer gave an address, and a bounce
+      // never stops the order from standing.
+      let receiptEmailed = false;
+      if (order.customer.email) {
+        const mail = receiptEmail(order);
+        receiptEmailed = await sendEmail(order.customer.email, mail.subject, mail.text);
+        if (receiptEmailed) {
+          order.receiptEmailed = true;
+          await store.setJSON(`order:${order.id}`, order);
+        }
+      }
+
       return json(200, {
         order: {
           id: order.id,
@@ -554,6 +708,7 @@ export default async (req) => {
           items: order.items.map((i) => ({ brand: i.brand, name: i.name, size: i.size, optionLabel: i.optionLabel, qty: i.qty, lineTotal: i.lineTotal })),
         },
         notified,
+        receiptEmailed,
         payment: order.payment,
       });
     }
@@ -630,6 +785,7 @@ export default async (req) => {
       if (!allowed.includes(status)) return json(400, { error: 'Unknown status.' });
       const order = await store.get(`order:${id}`, { type: 'json' }).catch(() => null);
       if (!order) return json(404, { error: 'Order not found.' });
+      const before = order.status;
       order.status = status;
       order.updatedAt = new Date().toISOString();
       if (status === 'paid' && !order.stockDeducted) {
@@ -640,7 +796,14 @@ export default async (req) => {
         order.stockDeducted = false;
       }
       await store.setJSON(`order:${id}`, order);
-      return json(200, { ok: true, order });
+
+      // The customer hears about it only when the status really moved.
+      let emailed = false;
+      const mail = before !== status ? statusEmail(order, status) : null;
+      if (mail && order.customer && order.customer.email) {
+        emailed = await sendEmail(order.customer.email, mail.subject, mail.text);
+      }
+      return json(200, { ok: true, order, emailed });
     }
 
     // The humidor as the admin sees it — hidden rows included, so a cigar that
