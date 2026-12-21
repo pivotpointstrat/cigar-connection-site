@@ -243,6 +243,7 @@ function repriceCart(cart, products, holds) {
   const byId = new Map(products.map((p) => [String(p.id), p]));
   const removed = [];
   const notes = [];
+  const lines = [];
   const groups = new Map();
   for (const raw of Array.isArray(cart) ? cart : []) {
     const id = String(raw.id || '');
@@ -1316,3 +1317,6 @@ export default async (req) => {
     return json(500, { error: 'Something went wrong. Please try again, or call the lounge.' });
   }
 };
+
+// Exported so the pricing rules can be tested without the network.
+export { priceCart, repriceCart, itemUnits, normalisePhone, phoneMatches };
