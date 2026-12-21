@@ -41,6 +41,11 @@ can never be shown.
   cigar, or a box plus singles, add up before the stock is checked. Stock is
   counted in cigars, a box is `box_of` cigars, and the box size is stored on the
   order line so a later edit to `box_of` cannot change an old order.
+- The minimum order is $25 of cigars (delivery not counted), `MIN_ORDER`.
+  Delivery is free once the cigars alone pass $99 (`FREE_DELIVERY_OVER`), in
+  Phnom Penh and outside; the fee becomes 0, the 15 km check still runs and the
+  order line records `fee: 0, free: true`. `deliveryFee()` holds the rule and
+  the unit tests cover the $99 boundary.
 - The checkout sends the total the customer saw (`expectedTotal`). If a price
   or the fee moved since the page loaded, the order is refused with 409 and the
   new total, and the page redraws the cart instead of charging it.
