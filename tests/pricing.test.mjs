@@ -2,7 +2,7 @@
 // Run with: npm test
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { priceCart, repriceCart, itemUnits, normalisePhone, phoneMatches, khqrTag, khqrCurrency, deliveryFee } from '../netlify/functions/api.mjs';
+import { priceCart, repriceCart, itemUnits, normalisePhone, phoneMatches, normaliseTelegram, khqrTag, khqrCurrency, deliveryFee } from '../netlify/functions/api.mjs';
 
 const single = { id: 'c1', brand: 'Test', name: 'Single Only', price: 10, stock: 6, box_of: 25, box_price: null };
 const boxed = { id: 'c2', brand: 'Test', name: 'Boxed', price: 10, stock: 6, box_of: 25, box_price: 220 };
@@ -140,4 +140,21 @@ test('delivery is free once the cigars pass $99, not at $99 itself', () => {
 test('a pick up is never charged, whatever the subtotal', () => {
   assert.equal(deliveryFee(40, 0), 0);
   assert.equal(deliveryFee(120, 0), 0);
+});
+
+test('phone numbers are accepted however they are written', () => {
+  const base = normalisePhone('012 345 678');
+  assert.equal(normalisePhone('+855 012 345 678'), base);
+  assert.equal(normalisePhone('855 12 345 678'), base);
+  assert.equal(normalisePhone('12 345 678'), base);
+  assert.equal(normalisePhone('012-345-678'), base);
+  assert.equal(phoneMatches(base, '+855 012 345 678'), true);
+});
+
+test('a Telegram ID is tidied to @name', () => {
+  assert.equal(normaliseTelegram('@cigarfan'), '@cigarfan');
+  assert.equal(normaliseTelegram('cigarfan'), '@cigarfan');
+  assert.equal(normaliseTelegram('https://t.me/cigarfan'), '@cigarfan');
+  assert.equal(normaliseTelegram(' t.me/cigarfan/ '), '@cigarfan');
+  assert.equal(normaliseTelegram(''), '');
 });

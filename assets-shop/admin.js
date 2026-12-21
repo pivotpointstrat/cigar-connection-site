@@ -71,8 +71,12 @@ function orderRow(o) {
     </td>
     <td>${esc(o.customer.given)} ${esc(o.customer.family)}<br />
       <a href="tel:${esc(o.customer.phone)}">${esc(o.customer.phone)}</a>${
-        o.customer.email ? `<br /><a href="mailto:${esc(o.customer.email)}">${esc(o.customer.email)}</a>` : ''
-      }</td>
+        o.customer.telegram
+          ? `<br /><a href="https://t.me/${esc(String(o.customer.telegram).replace(/^@/, ''))}" target="_blank" rel="noopener">Telegram ${esc(
+              o.customer.telegram
+            )}</a>`
+          : ''
+      }${o.customer.email ? `<br /><a href="mailto:${esc(o.customer.email)}">${esc(o.customer.email)}</a>` : ''}</td>
     <td>${items}<br /><span class="mono">Subtotal ${money(o.subtotal)} · ${pickup ? 'Pick up' : outside ? `Outside Phnom Penh ${o.delivery.fee === 0 ? 'Free' : money(o.delivery.fee)}` : `Delivery ${o.delivery.fee === 0 ? 'Free' : money(o.delivery.fee)} (${o.delivery.km} km)`} · <b>Total ${money(o.total)}</b></span></td>
     <td>
       ${pickup ? '<span class="tag-low">PICK UP AT THE LOUNGE</span><br />' : outside ? '<span class="tag-low">OUTSIDE PHNOM PENH</span><br />' : ''}${esc(o.delivery.address)}

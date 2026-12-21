@@ -76,15 +76,27 @@ can never be shown.
   Permissions-Policy on every page.
 - The payment QR is a KHQR payload in the `KHQR_STATIC_PAYLOAD` environment
   variable, never in the code. The payload carries its own currency (tag 53):
-  a riel QR (116) cannot be paid in dollars, so the checkout shows the riel
-  amount to type, converted at `KHQR_KHR_RATE` (default 4000). The payer name
-  comes from `KHQR_PAYEE_NAME`, and the account name printed on the QR comes
-  from the payload itself.
+  a riel QR (116) cannot be paid in dollars, so the checkout used to show the
+  riel amount, converted at `KHQR_KHR_RATE` (default 4000). The shop now pays
+  in dollars: `KHQR_STATIC_PAYLOAD` holds the same merchant QR with currency
+  tag 53 set to 840 (USD) and the CRC tag 63 recomputed. The checkout reads the
+  currency from the payload, so if a riel QR is ever put back the riel amount
+  would come back with it. The payer name comes from `KHQR_PAYEE_NAME`, and the
+  account name printed on the QR comes from the payload itself.
+
+### Checkout fields
+The checkout asks for a phone number and a Telegram ID. The Telegram ID is
+optional, arrives as `@name`, `name` or a `t.me` link, and is stored as
+`@name` on the order, shown on the admin row and added to the Telegram alert.
+There is no email field: receipts are not emailed any more (the old
+`customer.email` paths still run for any legacy order that has one).
+Phone numbers are not strict: `012 345 678`, `12 345 678`, `+855 12 345 678`
+and `+855 012 345 678` all land on the same stored number.
 
 ### Tests
 `npm test` runs `tests/pricing.test.mjs`: duplicate cart lines, boxes over
-stock, held stock, re-price notes, old order lines without `units`, and the
-phone formats customers actually type.
+stock, held stock, re-price notes, old order lines without `units`, phone
+formats, Telegram IDs and the KHQR currency rules.
 
 ## Print pieces: the shop QR (`print/`)
 `print/shop-qr.svg` and `shop-qr.png` encode https://cigarconnectionpp.com/shop

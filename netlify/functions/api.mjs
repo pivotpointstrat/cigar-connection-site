@@ -57,10 +57,23 @@ const normalisePhone = (raw) => {
   let d = digits(raw);
   if (!d) return '';
   if (d.startsWith('855') && d.length > 9) d = d.slice(3);
-  else if (d.startsWith('0')) d = d.slice(1);
+  if (d.startsWith('0')) d = d.slice(1);
   return `+855${d}`;
 };
-const phoneOk = (raw) => /^\+855\d{8,9}$/.test(normalisePhone(raw));
+// Loose on purpose: a Cambodian number can be written 012 345 678, 12 345 678,
+// +855 12 345 678 or +855 012 345 678; only junk is turned away.
+const phoneOk = (raw) => /^\+855\d{8,10}$/.test(normalisePhone(raw));
+// A Telegram ID arrives as @name, name or a t.me link. Stored as @name.
+const normaliseTelegram = (raw) => {
+  const s = String(raw || '')
+    .trim()
+    .replace(/^(?:https?:\/\/)?(?:www\.)?(?:t\.me|telegram\.me)\//i, '')
+    .replace(/^@/, '')
+    .replace(/[?#].*$/, '')
+    .replace(/\/+$/, '');
+  return s ? `@${s}` : '';
+};
+const telegramOk = (raw) => /^@[A-Za-z0-9_]{3,32}$/.test(normaliseTelegram(raw));
 // Compare two secrets without leaking their length or their first differing
 // character: both sides are hashed first, then compared in constant time.
 const sameSecret = (a, b) => timingSafeEqual(createHash('sha256').update(String(a)).digest(), createHash('sha256').update(String(b)).digest());
@@ -394,7 +407,9 @@ function telegramText(order) {
   }
   return [
     `🥃 <b>NEW ORDER ${escHtml(order.id)}</b>${pickup ? ' · PICK UP' : outside ? ' · OUTSIDE PHNOM PENH' : ''}`,
-    `${escHtml(order.customer.given)} ${escHtml(order.customer.family)} · ${escHtml(order.customer.phone)}`,
+    `${escHtml(order.customer.given)} ${escHtml(order.customer.family)} · ${escHtml(order.customer.phone)}${
+      order.customer.telegram ? ` · Telegram ${escHtml(order.customer.telegram)}` : ''
+    }`,
     ``,
     lines,
     ``,
@@ -644,7 +659,7 @@ function publicOrder(o) {
     subtotal: o.subtotal,
     delivery: { fee: o.delivery.fee, km: o.delivery.km, minutes: o.delivery.minutes, free: !!o.delivery.free },
     total: o.total,
-    customer: { given: o.customer.given, email: o.customer.email || '' },
+    customer: { given: o.customer.given, telegram: o.customer.telegram || '' },
     ageConfirmed: !!o.ageConfirmed,
     payment: {
       configured: !!(o.payment && o.payment.configured),
@@ -981,14 +996,17 @@ export default async (req) => {
       const given = String(body.given || '').trim().slice(0, 60);
       const family = String(body.family || '').trim().slice(0, 60);
       const phone = normalisePhone(body.phone);
-      const email = String(body.email || '').trim().slice(0, 200);
+      const telegramRaw = String(body.telegram || '').trim().slice(0, 80);
+      const telegram = normaliseTelegram(telegramRaw);
       const fulfilment = ['pickup', 'outside'].includes(body.fulfilment) ? body.fulfilment : 'delivery';
       const address = String(body.address || '').trim().slice(0, 300);
       const landmark = String(body.landmark || '').trim().slice(0, 120);
       const note = String(body.note || '').trim().slice(0, 300);
       if (!given || !family) return json(400, { error: 'Please enter your first and last name.' });
-      if (!phoneOk(body.phone)) return json(400, { error: 'Please enter a Cambodian phone number, e.g. 012 345 678.' });
-      if (email && !isEmail(email)) return json(400, { error: 'That email address does not look right.' });
+      if (!phoneOk(body.phone)) return json(400, { error: 'Please enter a phone number we can call, e.g. 012 345 678.' });
+      if (telegramRaw && !telegramOk(telegramRaw)) {
+        return json(400, { error: 'That Telegram ID does not look right. Use your username, like @yourname.' });
+      }
       if (fulfilment !== 'pickup' && address.length < 6) return json(400, { error: 'Please enter your delivery address.' });
       if (body.ageConfirmed !== true) return json(400, { error: 'Please confirm you are 18 or older.' });
 
@@ -1071,7 +1089,7 @@ export default async (req) => {
           status: 'awaiting_payment',
           fulfilment,
           ageConfirmed: true,
-          customer: { given, family, phone, email },
+          customer: { given, family, phone, telegram },
           note,
           delivery:
             fulfilment === 'pickup'
@@ -1414,4 +1432,4 @@ export default async (req) => {
 };
 
 // Exported so the pricing rules can be tested without the network.
-export { priceCart, repriceCart, itemUnits, normalisePhone, phoneMatches, khqrTag, khqrCurrency, deliveryFee };
+export { priceCart, repriceCart, itemUnits, normalisePhone, phoneMatches, normaliseTelegram, khqrTag, khqrCurrency, deliveryFee };

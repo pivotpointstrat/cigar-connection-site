@@ -31,6 +31,7 @@ const state = {
   idem: null, // one key per placed order, so a double tap cannot make two
   done: null, // { order, payment: { configured }, notified }
   phone: null, // the number given on the order, needed to read it back
+  telegram: null,
   poll: null,
 };
 
@@ -249,13 +250,13 @@ function formHtml() {
         <label for="phone">Phone number</label>
         <input id="phone" name="phone" type="tel" inputmode="tel" autocomplete="tel"
                placeholder="012 345 678" required />
-        <span class="hint">A Cambodian number, 012 345 678 or +855 12 345 678. The driver will call it, and it is how you read this order back.</span>
+        <span class="hint">Any way you write it: 012 345 678, 12 345 678 or +855 12 345 678. The driver will call it, and it is how you read this order back.</span>
       </div>
 
       <div class="field">
-        <label for="email">Email (optional)</label>
-        <input id="email" name="email" type="email" inputmode="email" autocomplete="email" placeholder="you@example.com" />
-        <span class="hint">We email your receipt, then tell you when the payment lands and when the order is on its way.</span>
+        <label for="telegram">Telegram ID (optional)</label>
+        <input id="telegram" name="telegram" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="@yourname" />
+        <span class="hint">So the lounge can message you on Telegram about this order.</span>
       </div>
 
       <div class="field">
@@ -419,13 +420,11 @@ function paymentHtml() {
   </div>`;
 }
 
-// Says where the receipt went, when the customer gave an address for it.
+// Says where the lounge will reach the customer, when a Telegram ID was given.
 function receiptLine(o) {
-  const email = (o.customer && o.customer.email) || state.email || '';
-  if (!email) return '';
-  return state.done.receiptEmailed
-    ? `<p class="hint">Receipt emailed to <b>${esc(email)}</b>. We will email you again when the payment lands and when the order is on its way.</p>`
-    : `<p class="hint">We will email updates to <b>${esc(email)}</b>.</p>`;
+  const tg = (o.customer && o.customer.telegram) || state.telegram || '';
+  if (!tg) return '';
+  return `<p class="hint">Your Telegram: <b>${esc(tg)}</b>. The lounge will message you there about this order.</p>`;
 }
 
 function render() {
@@ -583,7 +582,7 @@ function bindForm() {
     });
   }
 
-  ['given','family','phone','email','address','landmark','note'].forEach((id) => {
+  ['given','family','phone','telegram','address','landmark','note'].forEach((id) => {
     const el = document.getElementById(id);
     if (el) el.addEventListener('input', () => { state.values[id] = el.value; });
   });
@@ -596,7 +595,7 @@ function bindForm() {
     const given = document.getElementById('given').value.trim();
     const family = document.getElementById('family').value.trim();
     const phone = document.getElementById('phone').value.trim();
-    const email = (document.getElementById('email')?.value || '').trim();
+    const telegramRaw = (document.getElementById('telegram')?.value || '').trim();
     const note = (document.getElementById('note')?.value || '').trim();
     const pickup = state.fulfilment === 'pickup';
     const addr = address ? address.value.trim() : '';
@@ -604,7 +603,8 @@ function bindForm() {
     const landmark = landmarkEl ? landmarkEl.value.trim() : '';
     if (!given || !family) return showError(errEl, 'Please enter your first and last name.');
     if (phone.replace(/\D/g, '').length < 8) return showError(errEl, 'Please enter a phone number we can reach you on.');
-    if (email && !/^\S+@\S+\.\S+$/.test(email)) return showError(errEl, 'That email address does not look right.');
+    if (telegramRaw && !/^(@|(https?:\/\/)?(www\.)?(t\.me|telegram\.me)\/)?[A-Za-z0-9_]{3,32}$/i.test(telegramRaw))
+      return showError(errEl, 'That Telegram ID does not look right. Use your username, like @yourname.');
     if (!pickup && addr.length < 6) return showError(errEl, 'Please enter your delivery address.');
     if (!ageEl.checked) return showError(errEl, 'Please confirm you are 18 or older.');
 
@@ -626,7 +626,7 @@ function bindForm() {
           given,
           family,
           phone,
-          email,
+          telegram: telegramRaw,
           note,
           idemKey: state.idem,
           fulfilment: state.fulfilment,
@@ -643,7 +643,7 @@ function bindForm() {
       state.idem = null;
       state.done = res;
       state.phone = phone;
-      state.email = email || null;
+      state.telegram = telegramRaw || null;
       rememberOrder(res.order.id, phone);
       clearCart();
       window.scrollTo({ top: 0, behavior: 'smooth' });
