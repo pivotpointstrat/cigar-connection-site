@@ -73,7 +73,7 @@ function orderRow(o) {
       <a href="tel:${esc(o.customer.phone)}">${esc(o.customer.phone)}</a>${
         o.customer.email ? `<br /><a href="mailto:${esc(o.customer.email)}">${esc(o.customer.email)}</a>` : ''
       }</td>
-    <td>${items}<br /><span class="mono">Subtotal ${money(o.subtotal)} · ${pickup ? 'Pick up' : outside ? `Outside Phnom Penh ${money(o.delivery.fee)}` : `Delivery ${money(o.delivery.fee)} (${o.delivery.km} km)`} · <b>Total ${money(o.total)}</b></span></td>
+    <td>${items}<br /><span class="mono">Subtotal ${money(o.subtotal)} · ${pickup ? 'Pick up' : outside ? `Outside Phnom Penh ${o.delivery.fee === 0 ? 'Free' : money(o.delivery.fee)}` : `Delivery ${o.delivery.fee === 0 ? 'Free' : money(o.delivery.fee)} (${o.delivery.km} km)`} · <b>Total ${money(o.total)}</b></span></td>
     <td>
       ${pickup ? '<span class="tag-low">PICK UP AT THE LOUNGE</span><br />' : outside ? '<span class="tag-low">OUTSIDE PHNOM PENH</span><br />' : ''}${esc(o.delivery.address)}
       ${!pickup && o.delivery.landmark ? `<br /><span class="mono">Landmark: ${esc(o.delivery.landmark)}</span>` : ''}

@@ -604,7 +604,7 @@ function publicOrder(o) {
       lineTotal: i.lineTotal,
     })),
     subtotal: o.subtotal,
-    delivery: { fee: o.delivery.fee, km: o.delivery.km, minutes: o.delivery.minutes },
+    delivery: { fee: o.delivery.fee, km: o.delivery.km, minutes: o.delivery.minutes, free: !!o.delivery.free },
     total: o.total,
     customer: { given: o.customer.given, email: o.customer.email || '' },
     ageConfirmed: !!o.ageConfirmed,
@@ -821,7 +821,7 @@ function orderResponse(o) {
     fulfilment: o.fulfilment || 'delivery',
     total: o.total,
     subtotal: o.subtotal,
-    delivery: { fee: o.delivery.fee, km: o.delivery.km, minutes: o.delivery.minutes },
+    delivery: { fee: o.delivery.fee, km: o.delivery.km, minutes: o.delivery.minutes, free: !!o.delivery.free },
     items: (o.items || []).map((i) => ({ brand: i.brand, name: i.name, size: i.size, optionLabel: i.optionLabel, qty: i.qty, lineTotal: i.lineTotal })),
   };
 }

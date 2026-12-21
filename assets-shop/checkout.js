@@ -228,8 +228,9 @@ function formHtml() {
 // The delivery line for a placed order: pick up, outside Phnom Penh, or in the city.
 function fulfilLine(o) {
   if (o.fulfilment === 'pickup') return '<span>Pick up at the lounge</span><span>Free</span>';
-  if (o.fulfilment === 'outside') return `<span>Delivery outside Phnom Penh</span><span>${money(o.delivery.fee)}</span>`;
-  return `<span>Delivery in Phnom Penh${o.delivery.km ? ` <span class="mono">${o.delivery.km} km</span>` : ''}</span><span>${money(o.delivery.fee)}</span>`;
+  const fee = o.delivery.fee === 0 ? 'Free' : money(o.delivery.fee);
+  if (o.fulfilment === 'outside') return `<span>Delivery outside Phnom Penh</span><span>${fee}</span>`;
+  return `<span>Delivery in Phnom Penh${o.delivery.km ? ` <span class="mono">${o.delivery.km} km</span>` : ''}</span><span>${fee}</span>`;
 }
 
 function statusBanner(o) {
