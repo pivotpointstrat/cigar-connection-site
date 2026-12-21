@@ -49,6 +49,19 @@
   [headers.values]
     Cache-Control = "no-store"
 
+# What a page is allowed to load. Everything is served from this site; the only
+# outside requests are Google Fonts and product photos. Scripts and styles need
+# 'unsafe-inline' because the pages carry small inline scripts and style
+# attributes; the policy still blocks any outside script from being injected.
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Content-Type-Options = "nosniff"
+    Referrer-Policy = "strict-origin-when-cross-origin"
+    X-Frame-Options = "SAMEORIGIN"
+    Permissions-Policy = "geolocation=(self), camera=(), microphone=()"
+    Content-Security-Policy = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; connect-src 'self'; frame-src 'self' https://www.google.com https://maps.google.com; frame-ancestors 'self'; base-uri 'self'; form-action 'self'"
+
 # The enquiry form on private-hire.html is handled by Netlify Forms.
 # Submissions appear under Site → Forms. Add an email notification there
 # (Site configuration → Forms → Form notifications) or they'll only be visible

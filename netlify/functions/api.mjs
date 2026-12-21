@@ -13,6 +13,7 @@
 //  · An unconfigured payment shows an honest notice, never a borrowed or invented
 //    QR code. Paying the wrong person is worse than a visible gap.
 import { getStore } from '@netlify/blobs';
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 
 // ── settings ────────────────────────────────────────────────────────────────
 const num = (v, d) => (Number.isFinite(Number(v)) ? Number(v) : d);
@@ -39,6 +40,9 @@ const normalisePhone = (raw) => {
   return `+855${d}`;
 };
 const phoneOk = (raw) => /^\+855\d{8,9}$/.test(normalisePhone(raw));
+// Compare two secrets without leaking their length or their first differing
+// character: both sides are hashed first, then compared in constant time.
+const sameSecret = (a, b) => timingSafeEqual(createHash('sha256').update(String(a)).digest(), createHash('sha256').update(String(b)).digest());
 
 const CFG = {
   // The pickup point: the lounge upstairs at Paparazzi, Riverside.
@@ -56,6 +60,8 @@ const CFG = {
   // structured data says the lounge keeps 11:00 to 23:00 Monday to Saturday.
   holdMinutes: num(process.env.HOLD_MINUTES, 30),
   orderRateMax: num(process.env.ORDER_RATE_MAX, 10),
+  loginRateMax: num(process.env.LOGIN_RATE_MAX, 10),
+  lookupRateMax: num(process.env.LOOKUP_RATE_MAX, 30),
   openHour: num(process.env.OPEN_HOUR, 11),
   closeHour: num(process.env.CLOSE_HOUR, 23),
 };
@@ -171,38 +177,60 @@ function orderId() {
   return `CC-${stamp}-${rand}`;
 }
 
+// How many cigars one order line takes out of the humidor: a box is boxOf
+// cigars, not one. Stored on the line at the time of the order, so a box
+// ordered today still counts as the box it was ordered as, whatever the
+// admin types into box_of next month.
+function itemUnits(i) {
+  const qty = Number(i.qty) || 0;
+  const units = Number(i.units);
+  if (Number.isFinite(units) && units > 0) return units;
+  return i.option === 'box' ? qty * (Number(i.boxOf) || 25) : qty;
+}
+
 // Re-price the cart from the catalogue. Anything unknown is refused rather than
-// guessed, and a line for a sold-out cigar is refused too.
+// guessed, and a line for a sold-out cigar is refused too. Stock is counted per
+// product across the whole cart: two lines for the same cigar (or a box and
+// some singles) cannot slip past the stock on hand between them.
 function priceCart(cart, products, holds) {
   const byId = new Map(products.map((p) => [String(p.id), p]));
-  const items = [];
-  for (const line of Array.isArray(cart) ? cart : []) {
+  const lines = Array.isArray(cart) ? cart : [];
+  const wanted = new Map();
+  const prepared = [];
+  for (const line of lines) {
     const p = byId.get(String(line.id));
     if (!p) return { error: 'One of those cigars is no longer in the catalogue. Please refresh the shop.' };
     if (p.hidden) return { error: `${p.brand} ${p.name} is no longer available. Please remove it from your cart.` };
-    const qty = Math.max(1, Math.min(20, Math.floor(Number(line.qty) || 1)));
-    const unit = line.option === 'box' && p.box_price ? Number(p.box_price) : Number(p.price);
-    const isBox = line.option === 'box' && !!p.box_price;
-    const perCigar = isBox ? Math.round((unit / (p.box_of || 25)) * 100) / 100 : unit;
-    // Cigars held by other unpaid orders are not available to this one.
-    const onHand = Math.max(0, Number(p.stock || 0) - heldCigars(holds, p));
-    const available = isBox ? Math.floor(onHand / (p.box_of || 25)) : onHand;
-    if (available < qty) {
-      return { error: `${p.brand} ${p.name} — only ${available} left in the humidor.` };
+    if (line.option === 'box' && !p.box_price) {
+      return { error: `${p.brand} ${p.name} is no longer sold by the box. Please remove it from your cart.` };
     }
-    items.push({
-      id: String(p.id),
-      brand: p.brand,
-      name: p.name,
-      size: p.size,
-      option: isBox ? 'box' : 'single',
-      optionLabel: isBox ? `Box of ${p.box_of || 25}` : 'Single',
-      unit: money(unit),
-      perCigar,
-      qty,
-      lineTotal: money(unit * qty),
-    });
+    const qty = Math.max(1, Math.min(20, Math.floor(Number(line.qty) || 1)));
+    const isBox = line.option === 'box' && !!p.box_price;
+    const unit = isBox ? Number(p.box_price) : Number(p.price);
+    const boxOf = isBox ? (Number(p.box_of) || 25) : 1;
+    const units = qty * boxOf;
+    wanted.set(String(p.id), (wanted.get(String(p.id)) || 0) + units);
+    prepared.push({ p, qty, isBox, unit, boxOf, units });
   }
+  for (const [id, units] of wanted) {
+    const p = byId.get(id);
+    const onHand = Math.max(0, Number(p.stock || 0) - heldCigars(holds, p));
+    if (onHand < units) return { error: `${p.brand} ${p.name} — only ${onHand} left in the humidor.` };
+  }
+  const items = prepared.map(({ p, qty, isBox, unit, boxOf, units }) => ({
+    id: String(p.id),
+    brand: p.brand,
+    name: p.name,
+    size: p.size,
+    option: isBox ? 'box' : 'single',
+    optionLabel: isBox ? `Box of ${boxOf}` : 'Single',
+    unit: money(unit),
+    perCigar: isBox ? Math.round((unit / boxOf) * 100) / 100 : money(unit),
+    qty,
+    boxOf,
+    units,
+    lineTotal: money(unit * qty),
+  }));
   if (!items.length) return { error: 'Your cart is empty.' };
   const subtotal = money(items.reduce((s, i) => s + i.lineTotal, 0));
   return { items, subtotal };
@@ -213,47 +241,75 @@ function priceCart(cart, products, holds) {
 // on hand, and every price is today's price from the catalogue.
 function repriceCart(cart, products, holds) {
   const byId = new Map(products.map((p) => [String(p.id), p]));
-  const lines = [];
   const removed = [];
   const notes = [];
+  const groups = new Map();
   for (const raw of Array.isArray(cart) ? cart : []) {
     const id = String(raw.id || '');
-    const option = raw.option === 'box' ? 'box' : 'single';
-    let qty = Math.max(1, Math.min(20, Math.floor(Number(raw.qty) || 1)));
     const p = byId.get(id);
     const label = p ? `${p.brand} ${p.name}` : String(raw.name || 'An item');
     if (!p || p.hidden) {
-      removed.push({ id, option });
+      removed.push({ id, option: raw.option === 'box' ? 'box' : 'single' });
       notes.push(`${label} is no longer available and was taken out of your cart.`);
       continue;
     }
-    const isBox = option === 'box' && !!p.box_price;
-    const unit = isBox ? Number(p.box_price) : Number(p.price);
-    const left = Math.max(0, Number(p.stock || 0) - heldCigars(holds, p));
-    const onHand = isBox ? Math.floor(left / (p.box_of || 25)) : left;
-    if (onHand <= 0) {
-      removed.push({ id, option });
-      notes.push(`${label} is sold out and was taken out of your cart.`);
+    if (raw.option === 'box' && !p.box_price) {
+      removed.push({ id, option: 'box' });
+      notes.push(`${label} is no longer sold by the box and was taken out of your cart.`);
       continue;
     }
-    if (qty > onHand) {
-      notes.push(
-        isBox
-          ? `${label}: only ${onHand} box${onHand === 1 ? '' : 'es'} left, so the quantity is now ${onHand}.`
-          : `${label}: only ${onHand} left, so the quantity is now ${onHand}.`
-      );
-      qty = onHand;
-    }
-    lines.push({
+    const isBox = raw.option === 'box' && !!p.box_price;
+    const option = isBox ? 'box' : 'single';
+    const key = `${id}::${option}`;
+    const g = groups.get(key) || {
       id,
-      brand: p.brand,
-      name: p.name,
-      size: p.size,
-      option: isBox ? 'box' : 'single',
-      optionLabel: isBox ? `Box of ${p.box_of || 25}` : 'Single',
-      unit: money(unit),
+      p,
+      label,
+      option,
+      isBox,
+      boxOf: isBox ? (Number(p.box_of) || 25) : 1,
+      unit: isBox ? Number(p.box_price) : Number(p.price),
+      qty: 0,
+    };
+    // Two lines for the same cigar are one line with the quantities added.
+    g.qty = Math.min(20, g.qty + Math.max(1, Math.min(20, Math.floor(Number(raw.qty) || 1))));
+    groups.set(key, g);
+  }
+  const left = new Map();
+  for (const g of groups.values()) {
+    if (!left.has(g.id)) left.set(g.id, Math.max(0, Number(g.p.stock || 0) - heldCigars(holds, g.p)));
+    const room = left.get(g.id);
+    const roomQty = Math.floor(room / g.boxOf);
+    if (roomQty <= 0) {
+      removed.push({ id: g.id, option: g.option });
+      notes.push(
+        g.isBox && room > 0
+          ? `${g.label}: only ${room} cigars left, not a full box, so it was taken out of your cart.`
+          : `${g.label} is sold out and was taken out of your cart.`
+      );
+      continue;
+    }
+    let qty = Math.min(g.qty, roomQty);
+    if (qty < g.qty) {
+      notes.push(
+        g.isBox
+          ? `${g.label}: only ${roomQty} box${roomQty === 1 ? '' : 'es'} left, so the quantity is now ${qty}.`
+          : `${g.label}: only ${roomQty} left, so the quantity is now ${qty}.`
+      );
+    }
+    left.set(g.id, room - qty * g.boxOf);
+    lines.push({
+      id: g.id,
+      brand: g.p.brand,
+      name: g.p.name,
+      size: g.p.size,
+      option: g.option,
+      optionLabel: g.isBox ? `Box of ${g.boxOf}` : 'Single',
+      unit: money(g.unit),
       qty,
-      lineTotal: money(unit * qty),
+      boxOf: g.boxOf,
+      units: qty * g.boxOf,
+      lineTotal: money(g.unit * qty),
     });
   }
   const subtotal = money(lines.reduce((s, l) => s + l.lineTotal, 0));
@@ -263,12 +319,19 @@ function repriceCart(cart, products, holds) {
 function telegramText(order) {
   const pickup = order.fulfilment === 'pickup';
   const outside = order.fulfilment === 'outside';
-  const lines = order.items
+  let lines = order.items
     .map(
       (i) =>
         `• ${i.qty} × ${escHtml(i.brand)} ${escHtml(i.name)} (${escHtml(i.size)}, ${escHtml(i.optionLabel)}) — $${i.lineTotal.toFixed(2)}`
     )
     .join('\n');
+  // Telegram rejects a message over 4096 characters, and a rejected message
+  // means nobody was told about the order. A long list is shortened, never sent
+  // as-is to fail.
+  if (lines.length > 1200) {
+    const cigars = order.items.reduce((n, i) => n + (Number(i.units) || Number(i.qty) || 0), 0);
+    lines = `• ${order.items.length} lines, ${cigars} cigars — see the admin for the full list`;
+  }
   return [
     `🥃 <b>NEW ORDER ${escHtml(order.id)}</b>${pickup ? ' · PICK UP' : outside ? ' · OUTSIDE PHNOM PENH' : ''}`,
     `${escHtml(order.customer.given)} ${escHtml(order.customer.family)} · ${escHtml(order.customer.phone)}`,
@@ -527,7 +590,6 @@ function publicOrder(o) {
 async function adminToken() {
   const pw = process.env.ADMIN_PASSWORD;
   if (!pw) return null;
-  const { createHmac } = await import('node:crypto');
   return createHmac('sha256', pw).update('cc-admin-v1').digest('hex');
 }
 
@@ -537,11 +599,21 @@ async function isAdmin(req) {
   const cookie = req.headers.get('cookie') || '';
   const m = cookie.match(/(?:^|;\s*)cc_admin=([^;]+)/);
   if (!m) return false;
-  const { timingSafeEqual } = await import('node:crypto');
   const a = Buffer.from(m[1]);
   const b = Buffer.from(expected);
   return a.length === b.length && timingSafeEqual(a, b);
 }
+
+// Where an order is allowed to go next. The same steps the admin's buttons show,
+// enforced on the server so a stray request cannot jump an order over the work.
+const TRANSITIONS = {
+  awaiting_payment: ['paid', 'cancelled'],
+  paid: ['delivering', 'refunded', 'cancelled'],
+  delivering: ['delivered', 'refunded'],
+  delivered: ['refunded'],
+  cancelled: [],
+  refunded: [],
+};
 
 // Stock moves with the money: an order marked paid takes its cigars out of the
 // humidor; cancelled (or put back to awaiting payment) puts them back. The
@@ -550,18 +622,23 @@ async function moveStockForOrder(order, sign) {
   const cat = await catalogue();
   const products = cat.products.slice();
   let touched = false;
+  const short = [];
   for (const item of order.items || []) {
     const i = products.findIndex((p) => String(p.id) === String(item.id));
     if (i < 0) continue;
     const p = products[i];
-    const qty = Math.max(1, Number(item.qty) || 1);
-    const units = item.option === 'box' ? qty * Number(p.box_of || 25) : qty;
-    p.stock = Math.max(0, (Number(p.stock) || 0) + sign * units);
+    const units = itemUnits(item) || 1;
+    const have = Number(p.stock) || 0;
+    // Taking out more than the humidor holds is an oversell: do not let it pass
+    // unnoticed. The count still stops at zero, and the order says it was short.
+    if (sign < 0 && have < units) short.push({ id: p.id, brand: p.brand, name: p.name, wanted: units, had: have });
+    p.stock = Math.max(0, have + sign * units);
     touched = true;
   }
   if (touched) {
     await shopStore().setJSON('products', { note: 'Edited in the admin', currency: CFG.currency, products });
   }
+  return short;
 }
 
 // ── shop state ──────────────────────────────────────────────────────────────
@@ -600,47 +677,95 @@ function openState(s) {
   };
 }
 
+// The date part of an order id, in UTC, the same stamp orderId() writes.
+function dayStamp(d = new Date()) {
+  return `${d.getUTCFullYear()}${String(d.getUTCMonth() + 1).padStart(2, '0')}${String(d.getUTCDate()).padStart(2, '0')}`;
+}
+
 // Stock is only moved when the money lands, so an order still waiting for
 // payment holds its cigars for a while: otherwise two customers could both pay
 // for the last one. A hold older than CFG.holdMinutes stops counting.
+// Only today's and yesterday's orders can hold anything, and the order id
+// carries the date, so this is two short prefixes instead of every order ever
+// placed.
 async function activeHolds() {
   const holds = new Map();
   const cutoff = Date.now() - CFG.holdMinutes * 60 * 1000;
-  const list = await shopStore().list({ prefix: 'order:' });
-  for (const blob of list.blobs || []) {
-    const o = await shopStore().get(blob.key, { type: 'json' }).catch(() => null);
-    if (!o || o.status !== 'awaiting_payment') continue;
-    if (new Date(o.createdAt).getTime() < cutoff) continue;
-    for (const i of o.items || []) {
-      const key = `${String(i.id)}::${i.option === 'box' ? 'box' : 'single'}`;
-      holds.set(key, (holds.get(key) || 0) + Number(i.qty || 0));
+  const now = new Date();
+  const stamps = [...new Set([dayStamp(now), dayStamp(new Date(now.getTime() - 86400000))])];
+  for (const stamp of stamps) {
+    const list = await shopStore().list({ prefix: `order:CC-${stamp}` });
+    for (const blob of list.blobs || []) {
+      const o = await shopStore().get(blob.key, { type: 'json' }).catch(() => null);
+      if (!o || o.status !== 'awaiting_payment') continue;
+      if (new Date(o.createdAt).getTime() < cutoff) continue;
+      for (const i of o.items || []) {
+        const id = String(i.id);
+        holds.set(id, (holds.get(id) || 0) + itemUnits(i));
+      }
     }
   }
   return holds;
 }
 
-// A box holds box_of cigars, so holds are counted in singles either way.
+// Holds are counted in cigars per product, so a box and singles add up.
 function heldCigars(holds, p) {
   if (!holds) return 0;
-  const singles = holds.get(`${String(p.id)}::single`) || 0;
-  const boxes = holds.get(`${String(p.id)}::box`) || 0;
-  return singles + boxes * (Number(p.box_of) || 25);
+  return Number(holds.get(String(p.id)) || 0);
 }
 
-// Ten new orders from one connection in ten minutes: enough for a household,
-// enough to stop a script filling the admin with made up orders.
+// Where the request came from. Netlify sets x-nf-client-connection-ip and a
+// client cannot forge it.
 function clientIp(req) {
   const h = req.headers.get('x-nf-client-connection-ip') || req.headers.get('x-forwarded-for') || '';
   return String(h).split(',')[0].trim() || 'unknown';
 }
 
-async function overRate(req) {
-  const bucket = Math.floor(Date.now() / (10 * 60 * 1000));
-  const key = `rl:${clientIp(req)}:${bucket}`;
+// One counter per name per window.
+const rateKey = (name, windowMs) => `rl:${name}:${Math.floor(Date.now() / windowMs)}`;
+async function countOf(name, windowMs) {
+  const cur = await shopStore().get(rateKey(name, windowMs), { type: 'json' }).catch(() => null);
+  return Number((cur && cur.n) || 0);
+}
+async function bumpRate(name, windowMs) {
+  const key = rateKey(name, windowMs);
   const cur = (await shopStore().get(key, { type: 'json' }).catch(() => null)) || { n: 0 };
   cur.n = Number(cur.n || 0) + 1;
   await shopStore().setJSON(key, cur);
-  return cur.n > CFG.orderRateMax;
+  return cur.n;
+}
+async function overLimit(name, max, windowMs) {
+  return (await bumpRate(name, windowMs)) > max;
+}
+const overRate = (req) => overLimit(`order:${clientIp(req)}`, CFG.orderRateMax, 10 * 60 * 1000);
+
+// A best-effort lock so two requests cannot both read the stock and both write
+// it back. Blobs has no conditional write, so the lock is a blob that says who
+// holds it: write your token, read it back, and only go ahead if it is still
+// yours. If the holder dies the lock goes stale after ttlMs and the next
+// request takes it. If the lock cannot be had in time the work still runs: a
+// rare double subtraction is better than an order that never gets saved.
+async function withLock(name, fn, ttlMs = 8000) {
+  const store = shopStore();
+  const key = `lock:${name}`;
+  const token = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  const deadline = Date.now() + 6000;
+  while (Date.now() < deadline) {
+    const cur = await store.get(key, { type: 'json' }).catch(() => null);
+    if (!cur || Date.now() - Number(cur.at || 0) > ttlMs) {
+      await store.setJSON(key, { token, at: Date.now() }).catch(() => {});
+      const check = await store.get(key, { type: 'json' }).catch(() => null);
+      if (check && check.token === token) {
+        try {
+          return await fn();
+        } finally {
+          await store.delete(key).catch(() => {});
+        }
+      }
+    }
+    await new Promise((res) => setTimeout(res, 120 + Math.random() * 160));
+  }
+  return fn();
 }
 
 // The shape of an order as the browser sees it after placing it.
@@ -715,28 +840,6 @@ export default async (req) => {
       });
     }
 
-    // Temporary diagnostic. Every shop page load leaves one mark here, so if
-    // an owner says "the link does not work" I can tell whether the request
-    // ever arrived at the site — instead of arguing about it.
-    if (path === 'hit' && (method === 'GET' || method === 'POST')) {
-      const ua = String(req.headers.get('user-agent') || '').slice(0, 180);
-      const where = String(url.searchParams.get('p') || 'shop').slice(0, 24);
-      const day = new Date().toISOString().slice(0, 10);
-      const key = `diag:hits:${day}`;
-      const prev = (await store.get(key, { type: 'json' }).catch(() => null)) || { count: 0, recent: [] };
-      prev.count = Number(prev.count || 0) + 1;
-      prev.recent = [{ t: new Date().toISOString(), where, ua }, ...(prev.recent || [])].slice(0, 25);
-      await store.setJSON(key, prev);
-      return new Response(null, { status: 204, headers: { 'cache-control': 'no-store' } });
-    }
-
-    if (path === 'hits' && method === 'GET') {
-      if (!(await isAdmin(req))) return json(401, { error: 'Sign in first.' });
-      const day = new Date().toISOString().slice(0, 10);
-      const today = (await store.get(`diag:hits:${day}`, { type: 'json' }).catch(() => null)) || { count: 0, recent: [] };
-      return json(200, { day, ...today });
-    }
-
     if (path === 'products' && method === 'GET') {
       const cat = await catalogue();
       return json(200, { ...cat, products: cat.products.filter((p) => !p.hidden) });
@@ -764,12 +867,17 @@ export default async (req) => {
 
       // A double tap on "Place order" must not make two orders: the browser
       // sends a key with the form, and the same key answers with the same order.
+      // The key is tied to the phone number that placed it: a key that turns up
+      // with someone else's number is refused, not answered with their order.
       const idemKey = String(body.idemKey || '').trim().slice(0, 64);
       if (idemKey) {
         const seen = await store.get(`idem:${idemKey}`, { type: 'json' }).catch(() => null);
         if (seen && seen.id) {
           const existing = await store.get(`order:${seen.id}`, { type: 'json' }).catch(() => null);
           if (existing) {
+            if (!phoneMatches(existing.customer.phone, body.phone)) {
+              return json(409, { error: 'That order reference belongs to another order. Please place your order again.' });
+            }
             return json(200, {
               order: orderResponse(existing),
               notified: false,
@@ -781,20 +889,16 @@ export default async (req) => {
         }
       }
 
-      if (await overRate(req)) {
-        return json(429, { error: 'Too many orders from this connection just now. Please call the lounge.' });
-      }
-
       const open = openState(await getSettings());
       if (!open.isOpen) return json(409, { error: open.message, closed: true });
 
-      const given = String(body.given || '').trim();
-      const family = String(body.family || '').trim();
+      const given = String(body.given || '').trim().slice(0, 60);
+      const family = String(body.family || '').trim().slice(0, 60);
       const phone = normalisePhone(body.phone);
-      const email = String(body.email || '').trim();
+      const email = String(body.email || '').trim().slice(0, 200);
       const fulfilment = ['pickup', 'outside'].includes(body.fulfilment) ? body.fulfilment : 'delivery';
-      const address = String(body.address || '').trim();
-      const landmark = String(body.landmark || '').trim();
+      const address = String(body.address || '').trim().slice(0, 300);
+      const landmark = String(body.landmark || '').trim().slice(0, 120);
       const note = String(body.note || '').trim().slice(0, 300);
       if (!given || !family) return json(400, { error: 'Please enter your first and last name.' });
       if (!phoneOk(body.phone)) return json(400, { error: 'Please enter a Cambodian phone number, e.g. 012 345 678.' });
@@ -827,26 +931,79 @@ export default async (req) => {
         if (!q.ok) return json(422, { error: q.message, reason: q.reason });
       }
 
-      const order = {
-        id: orderId(),
-        createdAt: new Date().toISOString(),
-        status: 'awaiting_payment',
-        fulfilment,
-        ageConfirmed: true,
-        customer: { given, family, phone, email },
-        note,
-        delivery:
-          fulfilment === 'pickup'
-            ? { address: pickupLabel, landmark, lat: CFG.shopLat, lon: CFG.shopLon, km: 0, minutes: 0, fee: 0 }
-            : { address, landmark, lat: q.lat, lon: q.lon, km: q.km, minutes: q.minutes, fee: q.fee },
-        items: priced.items,
-        subtotal: priced.subtotal,
-        total: money(priced.subtotal + q.fee),
-        payment: { method: 'khqr', configured: !!process.env.KHQR_STATIC_PAYLOAD },
-      };
+      const total = money(priced.subtotal + q.fee);
+      // The customer agreed to the number on the button. If a price moved in the
+      // admin between the page loading and the click, say so and make them look
+      // again rather than charging a total they never saw.
+      if (body.expectedTotal != null) {
+        const want = Number(body.expectedTotal);
+        if (Number.isFinite(want) && Math.abs(want - total) > 0.005) {
+          return json(409, {
+            error: `The price changed while you were looking. The new total is $${total.toFixed(2)}. Please check it and place the order again.`,
+            total,
+            subtotal: priced.subtotal,
+            fee: q.fee,
+          });
+        }
+      }
 
-      await store.setJSON(`order:${order.id}`, order);
-      if (idemKey) await store.setJSON(`idem:${idemKey}`, { id: order.id, at: order.createdAt });
+      // Counted only once the order would be accepted, so a customer fixing a
+      // typo is never locked out for ten minutes by their own mistakes.
+      if (await overRate(req)) {
+        return json(429, { error: 'Too many orders from this connection just now. Please call the lounge.' });
+      }
+
+      // The last stock check and the write happen under one lock: two requests
+      // must not both see the last cigar as free.
+      const out = await withLock('catalogue', async () => {
+        const cat2 = await catalogue();
+        const priced2 = priceCart(body.cart, cat2.products, await activeHolds());
+        if (priced2.error) return { code: 400, body: { error: priced2.error } };
+        if (priced2.subtotal !== priced.subtotal) {
+          const now = money(priced2.subtotal + q.fee);
+          return {
+            code: 409,
+            body: {
+              error: `The price changed while you were looking. The new total is $${now.toFixed(2)}. Please check it and place the order again.`,
+              total: now,
+              subtotal: priced2.subtotal,
+              fee: q.fee,
+            },
+          };
+        }
+        // An id that is already taken would overwrite an order: pick another.
+        let id = orderId();
+        for (let tries = 0; tries < 5; tries += 1) {
+          const taken = await store.get(`order:${id}`, { type: 'json' }).catch(() => null);
+          if (!taken) break;
+          id = orderId();
+        }
+        const order = {
+          id,
+          createdAt: new Date().toISOString(),
+          status: 'awaiting_payment',
+          fulfilment,
+          ageConfirmed: true,
+          customer: { given, family, phone, email },
+          note,
+          delivery:
+            fulfilment === 'pickup'
+              ? { address: pickupLabel, landmark, lat: CFG.shopLat, lon: CFG.shopLon, km: 0, minutes: 0, fee: 0 }
+              : { address, landmark, lat: q.lat, lon: q.lon, km: q.km, minutes: q.minutes, fee: q.fee },
+          items: priced2.items,
+          subtotal: priced2.subtotal,
+          total: money(priced2.subtotal + q.fee),
+          payment: { method: 'khqr', configured: !!process.env.KHQR_STATIC_PAYLOAD },
+        };
+        await store.setJSON(`order:${order.id}`, order);
+        if (idemKey) {
+          await store.setJSON(`idem:${idemKey}`, { id: order.id, at: order.createdAt, phone });
+        }
+        return { code: 200, order };
+      });
+      if (out.code !== 200) return json(out.code, out.body);
+
+      const order = out.order;
       const notified = await notifyOwner(order);
 
       // The receipt goes out only if the customer gave an address, and a bounce
@@ -873,23 +1030,39 @@ export default async (req) => {
     // restored after a refresh and can follow the status without a login. The
     // order id alone is not enough: the phone number on the order must match.
     if (path === 'order' && method === 'GET') {
+      const lookupWin = 10 * 60 * 1000;
+      if ((await countOf(`lookup:${clientIp(req)}`, lookupWin)) >= CFG.lookupRateMax) {
+        return json(429, { error: 'Too many lookups from this connection just now. Please wait a few minutes.' });
+      }
       const id = String(url.searchParams.get('id') || '').trim();
       const phone = String(url.searchParams.get('phone') || '');
       if (!id || !phone) return json(400, { error: 'An order id and phone number are needed.' });
       const o = await store.get(`order:${id}`, { type: 'json' }).catch(() => null);
-      if (!o || !phoneMatches(o.customer.phone, phone)) return json(404, { error: 'That order was not found.' });
+      if (!o || !phoneMatches(o.customer.phone, phone)) {
+        // The order screen reloads every 12 seconds, so only a miss counts: a
+        // customer watching a real order is never throttled by their own page.
+        await bumpRate(`lookup:${clientIp(req)}`, lookupWin);
+        return json(404, { error: 'That order was not found.' });
+      }
       return json(200, { order: publicOrder(o) });
     }
 
     // "I have paid". This only notes the claim and wakes the lounge; the order
     // stays awaiting_payment until someone sees the money and marks it paid.
     if (path === 'order/paid' && method === 'POST') {
+      const lookupWin = 10 * 60 * 1000;
+      if ((await countOf(`lookup:${clientIp(req)}`, lookupWin)) >= CFG.lookupRateMax) {
+        return json(429, { error: 'Too many tries from this connection just now. Please wait a few minutes.' });
+      }
       const body = await req.json().catch(() => ({}));
       const id = String(body.id || '').trim();
       const phone = String(body.phone || '');
       const reference = String(body.reference || '').trim().slice(0, 60);
       const o = await store.get(`order:${id}`, { type: 'json' }).catch(() => null);
-      if (!o || !phoneMatches(o.customer.phone, phone)) return json(404, { error: 'That order was not found.' });
+      if (!o || !phoneMatches(o.customer.phone, phone)) {
+        await bumpRate(`lookup:${clientIp(req)}`, lookupWin);
+        return json(404, { error: 'That order was not found.' });
+      }
       if (o.status === 'cancelled') return json(409, { error: 'This order was cancelled. Please call the lounge.' });
       if (o.status !== 'awaiting_payment') return json(200, { ok: true, order: publicOrder(o) });
       const firstClaim = !(o.payment && o.payment.claimed);
@@ -905,8 +1078,17 @@ export default async (req) => {
     if (path === 'admin/login' && method === 'POST') {
       const expected = process.env.ADMIN_PASSWORD;
       if (!expected) return json(503, { error: 'No admin password is set on this site yet.' });
+      // A password guessed over and over is the one way in: ten misses from one
+      // connection in a quarter of an hour and the door stops answering.
+      const loginWin = 15 * 60 * 1000;
+      if ((await countOf(`login:${clientIp(req)}`, loginWin)) >= CFG.loginRateMax) {
+        return json(429, { error: 'Too many tries. Please wait fifteen minutes.' });
+      }
       const body = await req.json().catch(() => ({}));
-      if (String(body.password || '') !== expected) return json(401, { error: 'That password is not right.' });
+      if (!sameSecret(String(body.password || ''), expected)) {
+        await bumpRate(`login:${clientIp(req)}`, loginWin);
+        return json(401, { error: 'That password is not right.' });
+      }
       const token = await adminToken();
       return new Response(JSON.stringify({ ok: true }), {
         status: 200,
@@ -939,30 +1121,49 @@ export default async (req) => {
       const status = String(body.status || '');
       const allowed = ['awaiting_payment', 'paid', 'delivering', 'delivered', 'cancelled', 'refunded'];
       if (!allowed.includes(status)) return json(400, { error: 'Unknown status.' });
-      const order = await store.get(`order:${id}`, { type: 'json' }).catch(() => null);
-      if (!order) return json(404, { error: 'Order not found.' });
-      const before = order.status;
-      order.status = status;
-      order.updatedAt = new Date().toISOString();
-      if (status === 'refunded') {
-        order.refund = { at: order.updatedAt, note: String(body.note || '').trim().slice(0, 200) };
-      }
-      if (status === 'paid' && !order.stockDeducted) {
-        await moveStockForOrder(order, -1);
-        order.stockDeducted = true;
-      } else if (status !== 'paid' && order.stockDeducted && ['cancelled', 'awaiting_payment', 'refunded'].includes(status)) {
-        await moveStockForOrder(order, 1);
-        order.stockDeducted = false;
-      }
-      await store.setJSON(`order:${id}`, order);
+      const out = await withLock('catalogue', async () => {
+        const order = await store.get(`order:${id}`, { type: 'json' }).catch(() => null);
+        if (!order) return { code: 404, body: { error: 'Order not found.' } };
+        const before = order.status;
+        // An order moves forward through the same steps the buttons show, and
+        // not by jumping: paid does not become delivered, and nothing is
+        // refunded that was never paid.
+        if (status !== before && !(TRANSITIONS[before] || []).includes(status)) {
+          const say = (x) => String(x || '').replace('_', ' ');
+          return {
+            code: 409,
+            body: { error: `An order that is ${say(before)} cannot be marked ${say(status)}.` },
+          };
+        }
+        let short = [];
+        order.status = status;
+        order.updatedAt = new Date().toISOString();
+        if (status === 'refunded') {
+          order.refund = { at: order.updatedAt, note: String(body.note || '').trim().slice(0, 200) };
+        }
+        if (status === 'paid' && !order.stockDeducted) {
+          short = await moveStockForOrder(order, -1);
+          order.stockDeducted = true;
+        } else if (status !== 'paid' && order.stockDeducted && ['cancelled', 'awaiting_payment', 'refunded'].includes(status)) {
+          await moveStockForOrder(order, 1);
+          order.stockDeducted = false;
+        }
+        // If the humidor could not cover the order, say so on the order itself
+        // instead of letting the count stop at zero without a word.
+        if (short.length) order.stockShort = short;
+        else delete order.stockShort;
+        await store.setJSON(`order:${id}`, order);
+        return { code: 200, order, before, short };
+      });
+      if (out.code !== 200) return json(out.code, out.body);
 
       // The customer hears about it only when the status really moved.
       let emailed = false;
-      const mail = before !== status ? statusEmail(order, status) : null;
-      if (mail && order.customer && order.customer.email) {
-        emailed = await sendEmail(order.customer.email, mail.subject, mail.text);
+      const mail = out.before !== status ? statusEmail(out.order, status) : null;
+      if (mail && out.order.customer && out.order.customer.email) {
+        emailed = await sendEmail(out.order.customer.email, mail.subject, mail.text);
       }
-      return json(200, { ok: true, order, emailed });
+      return json(200, { ok: true, order: out.order, emailed, short: out.short || [] });
     }
 
     // The shop's own switches: pause orders, and the hours it takes them.
@@ -977,6 +1178,9 @@ export default async (req) => {
       const closeHour = Math.round(Number(body.closeHour));
       if (!(openHour >= 0 && openHour <= 23) || !(closeHour >= 1 && closeHour <= 24)) {
         return json(400, { error: 'Hours must be whole hours, 0 to 24.' });
+      }
+      if (closeHour <= openHour) {
+        return json(400, { error: 'The closing hour must be after the opening hour. For round the clock, use 0 and 24.' });
       }
       const settings = { paused: !!body.paused, openHour, closeHour };
       await store.setJSON('settings', settings);
@@ -1005,7 +1209,7 @@ export default async (req) => {
       if (!m) return json(400, { error: 'Send a JPEG, PNG or WebP photo.' });
       const bytes = Buffer.from(m[2], 'base64');
       if (bytes.length > 3.5 * 1024 * 1024) {
-        return json(413, { error: 'That photo is too large. Please use one under 3 MB.' });
+        return json(413, { error: 'That photo is too large. Please use one under 3.5 MB.' });
       }
       const key = `img-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
       await store.set(`image:${key}`, bytes, { metadata: { contentType: m[1] } });
@@ -1014,82 +1218,96 @@ export default async (req) => {
 
     if (path === 'admin/products' && method === 'POST') {
       const body = await req.json().catch(() => ({}));
-      const cat = await catalogue();
-      const products = cat.products.slice();
-      const saveAll = () =>
-        store.setJSON('products', { note: 'Edited in the admin', currency: CFG.currency, products });
+      // One writer at a time: the admin and a checkout both change the humidor.
+      return await withLock('catalogue', async () => {
+        const cat = await catalogue();
+        const products = cat.products.slice();
+        const saveAll = () =>
+          store.setJSON('products', { note: 'Edited in the admin', currency: CFG.currency, products });
 
-      if (body.action === 'reset') {
-        await store.delete('products').catch(() => {});
-        const fresh = await catalogue();
-        return json(200, { ok: true, products: fresh.products.length });
-      }
-
-      // Start from a clean sheet: the placeholders go, anything already entered stays.
-      if (body.action === 'clear-placeholders') {
-        const keep = products.filter((p) => !p.placeholder);
-        products.length = 0;
-        products.push(...keep);
-        await saveAll();
-        return json(200, { ok: true, remaining: products.length });
-      }
-
-      if (body.action === 'delete') {
-        const id = String(body.id || '');
-        const i = products.findIndex((x) => String(x.id) === id);
-        if (i < 0) return json(404, { error: 'That cigar is not in the list.' });
-        const [gone] = products.splice(i, 1);
-        await saveAll();
-        if (gone && typeof gone.image === 'string' && gone.image.startsWith('/api/image/')) {
-          await store.delete(`image:${gone.image.slice('/api/image/'.length)}`).catch(() => {});
+        if (body.action === 'reset') {
+          await store.delete('products').catch(() => {});
+          const fresh = await catalogue();
+          return json(200, { ok: true, products: fresh.products.length });
         }
-        return json(200, { ok: true, count: products.length });
-      }
 
-      // The manual stock move: either a step (+1 / -1, or any delta) or an exact
-      // count typed in. Never below zero — the shop reads "sold out" from this.
-      if (body.action === 'adjust') {
-        const id = String(body.id || '');
-        const idx = products.findIndex((x) => String(x.id) === id);
-        if (idx < 0) return json(404, { error: 'That cigar is not in the list.' });
-        const p = products[idx];
-        const current = Number(p.stock) || 0;
-        const next = body.stock != null ? Math.floor(Number(body.stock)) : current + Math.floor(Number(body.delta) || 0);
-        if (!Number.isFinite(next)) return json(400, { error: 'That is not a stock number.' });
-        p.stock = Math.max(0, next);
-        p.updatedAt = new Date().toISOString();
+        // Start from a clean sheet: the placeholders go, anything already entered stays.
+        if (body.action === 'clear-placeholders') {
+          const keep = products.filter((p) => !p.placeholder);
+          products.length = 0;
+          products.push(...keep);
+          await saveAll();
+          return json(200, { ok: true, remaining: products.length });
+        }
+
+        if (body.action === 'delete') {
+          const id = String(body.id || '');
+          const i = products.findIndex((x) => String(x.id) === id);
+          if (i < 0) return json(404, { error: 'That cigar is not in the list.' });
+          const [gone] = products.splice(i, 1);
+          await saveAll();
+          if (gone && typeof gone.image === 'string' && gone.image.startsWith('/api/image/')) {
+            await store.delete(`image:${gone.image.slice('/api/image/'.length)}`).catch(() => {});
+          }
+          return json(200, { ok: true, count: products.length });
+        }
+
+        // The manual stock move: either a step (+1 / -1, or any delta) or an exact
+        // count typed in. Never below zero — the shop reads "sold out" from this.
+        if (body.action === 'adjust') {
+          const id = String(body.id || '');
+          const idx = products.findIndex((x) => String(x.id) === id);
+          if (idx < 0) return json(404, { error: 'That cigar is not in the list.' });
+          const p = products[idx];
+          const current = Number(p.stock) || 0;
+          const next = body.stock != null ? Math.floor(Number(body.stock)) : current + Math.floor(Number(body.delta) || 0);
+          if (!Number.isFinite(next)) return json(400, { error: 'That is not a stock number.' });
+          p.stock = Math.max(0, next);
+          p.updatedAt = new Date().toISOString();
+          await saveAll();
+          return json(200, { ok: true, product: p });
+        }
+
+        if (body.action !== 'save') return json(400, { error: 'Unknown action.' });
+        const p = body.product || {};
+        if (!String(p.brand || '').trim() || !String(p.name || '').trim() || !(Number(p.price) > 0)) {
+          return json(400, { error: 'A cigar needs a brand, a name and a price.' });
+        }
+        const boxOfRaw = p.box_of === '' || p.box_of == null ? null : Math.floor(Number(p.box_of));
+        const boxPriceRaw = p.box_price === '' || p.box_price == null ? null : Number(p.box_price);
+        if (boxOfRaw !== null && !(boxOfRaw >= 2 && boxOfRaw <= 500)) {
+          return json(400, { error: 'A box needs a whole number of cigars, 2 or more.' });
+        }
+        if (boxPriceRaw !== null && !(boxPriceRaw > 0)) {
+          return json(400, { error: 'The box price must be more than zero.' });
+        }
+        if (boxPriceRaw !== null && boxOfRaw === null) {
+          return json(400, { error: 'Say how many cigars are in the box as well as its price.' });
+        }
+        const record = {
+          id: p.id || `cc-${Date.now().toString(36)}`,
+          brand: String(p.brand).trim().toUpperCase(),
+          name: String(p.name).trim(),
+          description: String(p.description || '').trim().slice(0, 600),
+          vitola: String(p.vitola || '').trim(),
+          size: String(p.size || '').trim(),
+          strength: String(p.strength || '').trim(),
+          country: String(p.country || '').trim(),
+          price: money(Number(p.price)),
+          box_of: boxOfRaw,
+          box_price: boxPriceRaw === null ? null : money(boxPriceRaw),
+          stock: Math.max(0, Math.floor(Number(p.stock) || 0)),
+          image: p.image ? String(p.image) : null,
+          hidden: !!p.hidden,
+          placeholder: false,
+          updatedAt: new Date().toISOString(),
+        };
+        const idx = products.findIndex((x) => String(x.id) === String(record.id));
+        if (idx >= 0) products[idx] = record;
+        else products.push(record);
         await saveAll();
-        return json(200, { ok: true, product: p });
-      }
-
-      if (body.action !== 'save') return json(400, { error: 'Unknown action.' });
-      const p = body.product || {};
-      if (!String(p.brand || '').trim() || !String(p.name || '').trim() || !(Number(p.price) > 0)) {
-        return json(400, { error: 'A cigar needs a brand, a name and a price.' });
-      }
-      const record = {
-        id: p.id || `cc-${Date.now().toString(36)}`,
-        brand: String(p.brand).trim().toUpperCase(),
-        name: String(p.name).trim(),
-        description: String(p.description || '').trim().slice(0, 600),
-        vitola: String(p.vitola || '').trim(),
-        size: String(p.size || '').trim(),
-        strength: String(p.strength || '').trim(),
-        country: String(p.country || '').trim(),
-        price: money(Number(p.price)),
-        box_of: Number(p.box_of) || null,
-        box_price: p.box_price ? money(Number(p.box_price)) : null,
-        stock: Math.max(0, Math.floor(Number(p.stock) || 0)),
-        image: p.image ? String(p.image) : null,
-        hidden: !!p.hidden,
-        placeholder: false,
-        updatedAt: new Date().toISOString(),
-      };
-      const idx = products.findIndex((x) => String(x.id) === String(record.id));
-      if (idx >= 0) products[idx] = record;
-      else products.push(record);
-      await saveAll();
-      return json(200, { ok: true, product: record, count: products.length });
+        return json(200, { ok: true, product: record, count: products.length });
+      });
     }
 
     return json(404, { error: 'Unknown endpoint.' });

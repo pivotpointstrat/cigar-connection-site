@@ -80,7 +80,7 @@ function orderRow(o) {
       ${pickup ? '' : pin ? `<br /><span class="mono" id="pin-${esc(o.id)}">${pin}</span>
                <button class="btn btn--ghost btn--small" data-copy="${pin}">Copy pin</button>
                <br /><span class="mono">Drop this pin in GrabMaps</span>` : '<br /><span class="mono">No pin — use the address</span>'}
-      <br /><button class="btn btn--ghost btn--small" data-copy="${esc(o.delivery.address.replace(/"/g, '&quot;'))}">Copy address</button>
+      <br /><button class="btn btn--ghost btn--small" data-copy="${esc(o.delivery.address)}">Copy address</button>
     </td>
     <td>
       <div class="admin-actions">

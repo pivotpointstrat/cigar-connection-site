@@ -107,21 +107,10 @@ grid.addEventListener('click', (e) => {
 [q, brandSel, sortSel].forEach((el) => el.addEventListener('input', render));
 
 (async function start() {
-  // The cigars are drawn from a static file that sits next to the page, then
-  // corrected from the API. A slow or blocked API must never leave a customer
-  // staring at an empty humidor — the worst case is now a list a few minutes
-  // out of date, not a blank page.
-  let warning = '';
-  try {
-    const stat = await fetch('assets-shop/catalogue.json', { cache: 'no-cache' }).then((r) => r.json());
-    products = stat.products || [];
-    drawBrands();
-    notice.innerHTML = '<div class="notice">Loading prices…</div>';
-    render();
-  } catch {
-    // fall through to the API below
-  }
-
+  // The humidor comes from the API and nowhere else: it is the only place the
+  // live prices and the live stock are. A copy of the list kept in the page
+  // would be a second truth, and a stale one the day the real humidor goes in.
+  notice.innerHTML = '<div class="notice">Loading the humidor…</div>';
   try {
     const [p, c] = await Promise.all([api('products'), api('config')]);
     products = p.products || [];
@@ -130,15 +119,8 @@ grid.addEventListener('click', (e) => {
     paintNotice();
     render();
   } catch (err) {
-    if (products.length) {
-      // The list is on screen; say plainly that the prices are the saved ones.
-      warning = 'Live prices are unreachable from this connection, so this is the saved price list. Add to cart still works — we confirm the price with you before you pay.';
-      paintNotice();
-      render();
-    } else {
-      showError(msg, err.message || 'The humidor could not be loaded.');
-      msg.hidden = false;
-    }
+    notice.innerHTML = '';
+    showError(msg, err.message || 'The humidor could not be loaded. Please try again.');
   }
 
   function drawBrands() {
@@ -150,7 +132,12 @@ grid.addEventListener('click', (e) => {
 
   function paintNotice() {
     const min = money(cfg?.minOrder ?? 20);
-    const parts = [`Minimum order ${min} · delivery by Grab, fee shown at checkout · pay by QR.`];
+    const feeIn = Number(cfg?.deliveryFee ?? 3);
+    const feeOut = Number(cfg?.outsideFee ?? 7);
+    const km = cfg?.maxKm ?? 15;
+    const parts = [
+      `Minimum order ${min} · delivery in Phnom Penh ${money(feeIn)} within ${km} km, outside Phnom Penh ${money(feeOut)}, pick up at the lounge free · pay by QR.`,
+    ];
     if (products.some((x) => x.placeholder)) {
       parts.push(
         '<strong>Placeholder catalogue.</strong> These are example cigars and example prices so the shop can be built and tested. The real humidor list replaces them before the shop opens.'
@@ -159,7 +146,6 @@ grid.addEventListener('click', (e) => {
     if (cfg && cfg.payment && !cfg.payment.configured) {
       parts.push('<strong>Payment QR not connected yet</strong> — an order placed today is recorded and the lounge will call you to arrange payment.');
     }
-    if (warning) parts.push(warning);
     notice.innerHTML = `<div class="notice notice--warn">${parts.join('<br />')}</div>`;
   }
 })();

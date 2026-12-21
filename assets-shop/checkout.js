@@ -127,7 +127,7 @@ function addressFields() {
         outside
           ? `<div class="notice" id="outside-note">Flat ${money(feeOut())} shipping outside Phnom Penh. The lounge will call you to confirm how it is sent.</div>`
           : `<div class="field">
-        <label for="pin">Exact spot (optional)</label>
+        <span class="field-label">Exact spot (optional)</span>
         <div class="pin-row">
           <button type="button" class="btn btn--ghost" id="use-location">Use my current location</button>
           <span class="pin-value" id="pin-value">No pin yet — the address is enough</span>
@@ -335,7 +335,8 @@ function render() {
   }
   if (!state.cart.length) {
     root.innerHTML = `<div class="cart-empty"><p>Your cart is empty.</p>
-      <p><a class="btn" href="shop.html">Browse the humidor</a></p></div>`;
+      <p><a class="btn" href="shop.html">Browse the humidor</a></p></div>${lookupHtml()}`;
+    bindLookup();
     return;
   }
   // The lounge can pause the shop, and the shop keeps hours. Say so plainly
@@ -347,7 +348,8 @@ function render() {
         <div class="notice notice--warn">${esc(state.cfg.open.message || 'Please come back a little later.')}</div>
         <p class="hint">${state.cfg.open.paused ? 'The lounge has paused online orders.' : `Opening hours: ${esc(state.cfg.open.hours)} Phnom Penh time.`}</p>
         <p style="margin-top:16px"><a class="btn btn--ghost" href="shop.html">Back to the humidor</a></p>
-      </div>`;
+      </div>${lookupHtml()}`;
+    bindLookup();
     return;
   }
   root.innerHTML = formHtml();
@@ -522,6 +524,10 @@ function bindForm() {
     state.idem = state.idem || `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
     btn.disabled = true;
     btn.textContent = 'Placing your order…';
+    // The number on the button. If a price or the delivery fee moved since the
+    // page loaded the server says so instead of charging a total never shown.
+    const dueNow = feeNow();
+    const expectedTotal = dueNow == null ? null : Math.round((cartSubtotal(state.cart) + dueNow) * 100) / 100;
     try {
       const res = await api('checkout', {
         method: 'POST',
@@ -538,6 +544,7 @@ function bindForm() {
           lat: state.fulfilment === 'delivery' ? state.pin?.lat : undefined,
           lon: state.fulfilment === 'delivery' ? state.pin?.lon : undefined,
           ageConfirmed: true,
+          expectedTotal,
           cart: state.cart.map((l) => ({ id: l.id, qty: l.qty, option: l.option })),
         }),
       });
@@ -555,7 +562,76 @@ function bindForm() {
       state.placing = false;
       btn.disabled = false;
       btn.textContent = placeLabel();
+      if (err.status === 409 && err.body && err.body.total != null) {
+        // A price or the delivery fee moved while the page was open. Redraw the
+        // cart at today's prices and let the customer look again before paying.
+        state.idem = null;
+        try {
+          const refreshed = await api('cart', {
+            method: 'POST',
+            body: JSON.stringify({ cart: state.cart.map((l) => ({ id: l.id, qty: l.qty, option: l.option })) }),
+          });
+          state.cart = replaceCart(refreshed.lines);
+          state.notes = refreshed.notes || [];
+        } catch {
+          /* the message still tells them the total changed */
+        }
+        render();
+        showError(document.getElementById('form-error'), err.message);
+        return;
+      }
       showError(errEl, err.message || 'The order could not be placed.');
+    }
+  });
+}
+
+// The order number and the phone number are enough to come back to an order
+// after the tab was closed: sessionStorage does not survive that.
+function lookupHtml() {
+  return `
+    <div class="panel" id="lookup-panel">
+      <h2>Already ordered?</h2>
+      <p class="hint">Put in the order number and the phone number you gave us, and your order comes back.</p>
+      <form id="lookup-form" novalidate>
+        <div class="field">
+          <label for="lookup-id">Order number</label>
+          <input id="lookup-id" name="lookup-id" autocomplete="off" placeholder="CC-20261221-AB12" />
+        </div>
+        <div class="field">
+          <label for="lookup-phone">Phone number</label>
+          <input id="lookup-phone" name="lookup-phone" type="tel" inputmode="tel" placeholder="012 345 678" />
+        </div>
+        <button class="btn" type="submit">Find my order</button>
+        <div class="form-error" id="lookup-error" hidden></div>
+      </form>
+    </div>`;
+}
+
+function bindLookup() {
+  const form = document.getElementById('lookup-form');
+  if (!form) return;
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const errEl = document.getElementById('lookup-error');
+    hideError(errEl);
+    const id = document.getElementById('lookup-id').value.trim();
+    const phone = document.getElementById('lookup-phone').value.trim();
+    if (!id || phone.replace(/\D/g, '').length < 8) {
+      return showError(errEl, 'Enter the order number and the phone number on the order.');
+    }
+    const btn = form.querySelector('button[type="submit"]');
+    btn.disabled = true;
+    try {
+      const res = await api(`order?id=${encodeURIComponent(id)}&phone=${encodeURIComponent(phone)}`);
+      state.done = { order: res.order, payment: res.order.payment };
+      state.phone = phone;
+      rememberOrder(res.order.id, phone);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      render();
+      startPolling();
+    } catch (err) {
+      btn.disabled = false;
+      showError(errEl, err.message || 'That order was not found.');
     }
   });
 }
