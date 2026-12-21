@@ -154,6 +154,33 @@ async function geocode(address) {
   return null;
 }
 
+// A pin is a pair of numbers; a driver wants a street. Nominatim gives back the
+// nearest named road and the sangkat and khan, which is what Grab's search
+// understands best, so the pin can fill the address box and travel with it.
+function shortAddress(a) {
+  if (!a) return '';
+  const street = [a.house_number, a.road].filter(Boolean).join(' ');
+  const ward = a.suburb || a.quarter || a.village || a.neighbourhood || a.ward || a.commune;
+  const khan = a.city_district || a.district || a.county || a.borough;
+  const city = a.city || a.town || a.municipality;
+  return [...new Set([street, ward, khan, city].filter(Boolean))].join(', ');
+}
+
+async function reverseGeocode(lat, lon) {
+  try {
+    const url =
+      `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lon}` +
+      `&accept-language=en&zoom=18&addressdetails=1`;
+    const r = await fetch(url, { headers: { 'user-agent': 'CigarConnectionShop/1.0 (cigarconnectionpp.com)' } });
+    if (!r.ok) return '';
+    const j = await r.json();
+    const short = shortAddress(j.address);
+    return short || String(j.display_name || '').split(',').slice(0, 4).join(', ').trim();
+  } catch {
+    return '';
+  }
+}
+
 async function drivingKm(lat, lon) {
   const url =
     `https://router.project-osrm.org/route/v1/driving/` +
@@ -170,6 +197,12 @@ async function drivingKm(lat, lon) {
 async function quote({ address, lat, lon }) {
   let point = Number.isFinite(lat) && Number.isFinite(lon) ? { lat, lon, matched: 'pin' } : null;
   if (!point && address) point = await geocode(address);
+  // A dropped pin says where on the map, not which street: look the street up
+  // so the same answer can be typed into Grab.
+  if (point && point.matched === 'pin') {
+    const near = await reverseGeocode(point.lat, point.lon);
+    if (near) point = { ...point, pinAddress: near };
+  }
   if (!point) {
     return { ok: false, reason: 'address_not_found', message: 'We could not find that address. Please add your sangkat or borey.' };
   }
@@ -190,6 +223,7 @@ async function quote({ address, lat, lon }) {
     minutes: route.minutes,
     lat: point.lat,
     lon: point.lon,
+    pinAddress: point.pinAddress || '',
     note: `Flat $${CFG.deliveryFee.toFixed(2)} delivery in Phnom Penh, for addresses up to ${CFG.maxKm} km from the lounge.`,
   };
 }
@@ -380,7 +414,7 @@ function telegramText(order) {
     pickup
       ? ''
       : order.delivery.lat
-        ? `Pin: ${order.delivery.lat.toFixed(6)}, ${order.delivery.lon.toFixed(6)} — drop this pin in GrabMaps`
+        ? `Pin: ${order.delivery.lat.toFixed(6)}, ${order.delivery.lon.toFixed(6)} — drop this pin in GrabMaps\n<a href="https://maps.google.com/?q=${order.delivery.lat.toFixed(6)},${order.delivery.lon.toFixed(6)}">Open the pin in Google Maps</a>`
         : `No pin — use the address above`,
     !pickup && order.delivery.landmark ? `Landmark: ${escHtml(order.delivery.landmark)}` : '',
     order.note ? `📝 ${escHtml(order.note)}` : '',
@@ -451,6 +485,10 @@ function whereText(order) {
   if (order.fulfilment === 'pickup') return `Pick up at: ${order.delivery.address}`;
   const bits = [`Deliver to${order.fulfilment === 'outside' ? ' (outside Phnom Penh)' : ''}: ${order.delivery.address}`];
   if (order.delivery.landmark) bits.push(`Landmark: ${order.delivery.landmark}`);
+  if (order.delivery.lat != null) {
+    const pin = `${order.delivery.lat.toFixed(6)}, ${order.delivery.lon.toFixed(6)}`;
+    bits.push(`Pin: ${pin} · https://maps.google.com/?q=${order.delivery.lat.toFixed(6)},${order.delivery.lon.toFixed(6)}`);
+  }
   return bits.join('\n');
 }
 

@@ -54,7 +54,11 @@ function card(p) {
   const low = !soldOut && Number(p.stock) <= 4;
   const monogram = esc((p.brand || '?').slice(0, 2));
   const media = p.image
-    ? `<img src="${esc(p.image)}" alt="${esc(p.brand)} ${esc(p.name)}" loading="lazy" />`
+    ? `<button type="button" class="card-zoom" data-zoom="${esc(p.image)}" data-zoom-alt="${esc(
+        `${p.brand} ${p.name}`
+      )}" aria-label="See a larger photo of ${esc(p.brand)} ${esc(p.name)}"><img src="${esc(p.image)}" alt="${esc(
+        p.brand
+      )} ${esc(p.name)}" loading="lazy" /></button>`
     : `<span class="monogram" aria-hidden="true">${monogram}</span>`;
   const boxBtn =
     p.box_price && p.box_of
@@ -136,6 +140,64 @@ if (clearBtn) {
     q.focus();
   });
 }
+
+// ── the photo lightbox ──────────────────────────────────────────────────────
+// The card shows the whole photo. Click it to see it on its own, then click the
+// photo to magnify in steps: fit, 2x, 3x, back to fit.
+const lb = document.getElementById('lightbox');
+const lbImg = document.getElementById('lightbox-img');
+const lbStage = document.getElementById('lightbox-stage');
+let lbZoom = 0;
+let lbOpener = null;
+
+function lbSetZoom(step) {
+  lbZoom = step;
+  lb.classList.toggle('is-zoomed', lbZoom > 0);
+  lbImg.style.width = lbZoom ? `${lbZoom * 100}%` : '';
+  if (lbZoom) {
+    requestAnimationFrame(() => {
+      lbStage.scrollLeft = (lbStage.scrollWidth - lbStage.clientWidth) / 2;
+      lbStage.scrollTop = (lbStage.scrollHeight - lbStage.clientHeight) / 2;
+    });
+  }
+}
+
+function lbOpen(src, alt, opener) {
+  if (!lb || !lbImg) return;
+  lbOpener = opener || null;
+  lbImg.src = src;
+  lbImg.alt = alt || 'Cigar photo';
+  lb.hidden = false;
+  document.body.classList.add('lightbox-open');
+  lbSetZoom(0);
+  const close = document.getElementById('lightbox-close');
+  if (close) close.focus();
+}
+
+function lbClose() {
+  if (!lb || lb.hidden) return;
+  lb.hidden = true;
+  lbImg.removeAttribute('src');
+  document.body.classList.remove('lightbox-open');
+  lbSetZoom(0);
+  if (lbOpener) lbOpener.focus();
+}
+
+if (lb) {
+  lb.addEventListener('click', (e) => {
+    if (e.target.closest('#lightbox-close')) return lbClose();
+    if (e.target === lbImg) return lbSetZoom(lbZoom >= 3 ? 0 : lbZoom === 0 ? 2 : lbZoom + 1);
+    if (e.target === lbStage || e.target === lb) lbClose();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !lb.hidden) lbClose();
+  });
+}
+
+grid.addEventListener('click', (e) => {
+  const zoom = e.target.closest('[data-zoom]');
+  if (zoom) lbOpen(zoom.dataset.zoom, zoom.dataset.zoomAlt, zoom);
+});
 
 (async function start() {
   // The humidor comes from the API and nowhere else: it is the only place the

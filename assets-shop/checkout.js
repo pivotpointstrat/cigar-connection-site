@@ -133,13 +133,91 @@ function addressFields() {
           ? `<div class="notice" id="outside-note">Flat ${money(feeOut())} shipping outside Phnom Penh. The lounge will call you to confirm how it is sent.</div>`
           : `<div class="field">
         <span class="field-label">Exact spot (optional)</span>
-        <div class="pin-row">
-          <button type="button" class="btn btn--ghost" id="use-location">Use my current location</button>
-          <span class="pin-value" id="pin-value">No pin yet — the address is enough</span>
-        </div>
-        <span class="hint">A pin lets the lounge check the distance, so a Phnom Penh delivery stays inside the ${state.cfg?.maxKm || 15} km.</span>
+        <div id="pin-box">${pinBoxHtml()}</div>
       </div>`
       }`;
+}
+
+// The pin and what Grab needs. A pin on its own is two numbers, so its street
+// (looked up by the server), a maps link and a copy button sit beside it.
+function pinBoxHtml() {
+  const useBtn = '<button type="button" class="btn btn--ghost" id="use-location">Use my current location</button>';
+  const pin = state.pin;
+  if (!pin) {
+    return `<div class="pin-row">${useBtn}<span class="pin-value" id="pin-value">No pin yet — the address is enough</span></div>
+      <span class="hint">Use your current location to drop a pin. A pin plus the street name is what a Grab driver needs.</span>`;
+  }
+  const lat = pin.lat.toFixed(6);
+  const lon = pin.lon.toFixed(6);
+  const map = `https://maps.google.com/?q=${lat},${lon}`;
+  const q = state.quote && state.quote.ok ? state.quote : null;
+  const km = q && q.km != null ? ` · ${q.km} km from the lounge` : '';
+  const near = q && q.pinAddress ? `<span class="pin-near" id="pin-near">Nearest address: ${esc(q.pinAddress)}</span>` : '';
+  return `<div class="pin-row">${useBtn}<span class="pin-value" id="pin-value">Pin at ${lat}, ${lon}${km}</span></div>
+    ${near}
+    <div class="pin-tools">
+      <a class="pin-link" href="${map}" target="_blank" rel="noopener">Open the pin in Google Maps</a>
+      <button type="button" class="btn btn--ghost btn--small" id="copy-grab">Copy for Grab</button>
+    </div>
+    <span class="hint">Copy for Grab gives the driver name, phone, address, landmark and the pin link.</span>`;
+}
+
+function refreshPinBox() {
+  const box = document.getElementById('pin-box');
+  if (box) box.innerHTML = pinBoxHtml();
+}
+
+// The block a driver needs, ready to paste into the Grab note or the chat.
+function grabBlock() {
+  const v = (id) => (document.getElementById(id)?.value || '').trim();
+  const pin = state.pin;
+  const name = `${v('given')} ${v('family')}`.trim();
+  const address = v('address') || (state.quote && state.quote.pinAddress) || '';
+  return [
+    name,
+    v('phone'),
+    address,
+    v('landmark') ? `Landmark: ${v('landmark')}` : '',
+    pin ? `Pin: https://maps.google.com/?q=${pin.lat.toFixed(6)},${pin.lon.toFixed(6)}` : '',
+    state.quote && state.quote.ok && state.quote.km != null ? `${state.quote.km} km from Cigar Connection` : '',
+    v('note') ? `Note: ${v('note')}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+function useLocation() {
+  const pinEl = document.getElementById('pin-value');
+  if (!navigator.geolocation) {
+    if (pinEl) pinEl.textContent = 'This phone cannot share a location. The address is enough.';
+    return;
+  }
+  if (pinEl) pinEl.textContent = 'Getting your location…';
+  navigator.geolocation.getCurrentPosition(
+    (pos) => {
+      state.pin = { lat: pos.coords.latitude, lon: pos.coords.longitude };
+      refreshPinBox();
+      quoteFee();
+    },
+    () => {
+      const el = document.getElementById('pin-value');
+      if (el) el.textContent = 'Location not shared — the address is enough.';
+    },
+    { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
+  );
+}
+
+async function copyGrab(btn) {
+  try {
+    await navigator.clipboard.writeText(grabBlock());
+    const old = btn.textContent;
+    btn.textContent = 'Copied ✓';
+    setTimeout(() => {
+      btn.textContent = old;
+    }, 1500);
+  } catch {
+    btn.textContent = 'Copy failed — select the text';
+  }
 }
 
 function formHtml() {
@@ -472,7 +550,6 @@ function bindForm() {
   const form = document.getElementById('details-form');
   const address = document.getElementById('address');
   const errEl = document.getElementById('form-error');
-  const pinEl = document.getElementById('pin-value');
   const ageEl = document.getElementById('age');
 
   // Delivery or pickup: the form is redrawn from state, so what was typed stays.
@@ -485,23 +562,12 @@ function bindForm() {
     });
   });
 
-  if (document.getElementById('use-location')) document.getElementById('use-location').addEventListener('click', () => {
-    if (!navigator.geolocation) {
-      pinEl.textContent = 'This phone cannot share a location. The address is enough.';
-      return;
-    }
-    pinEl.textContent = 'Getting your location…';
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        state.pin = { lat: pos.coords.latitude, lon: pos.coords.longitude };
-        pinEl.textContent = `Pin at ${state.pin.lat.toFixed(6)}, ${state.pin.lon.toFixed(6)}`;
-        quoteFee();
-      },
-      () => {
-        pinEl.textContent = 'Location not shared — the address is enough.';
-      },
-      { enableHighAccuracy: true, timeout: 12000 }
-    );
+  // The pin box is redrawn after a lookup, so its buttons are handled from the
+  // form rather than bound to the elements themselves.
+  form.addEventListener('click', (e) => {
+    if (e.target.closest('#use-location')) return useLocation();
+    const grab = e.target.closest('#copy-grab');
+    if (grab) copyGrab(grab);
   });
 
   // Quote the delivery as soon as we can — on leaving the address field, or when
@@ -675,6 +741,13 @@ async function quoteFee() {
     });
     state.quote = q;
     state.quoteFor = key;
+    if (state.pin) {
+      // The pin now knows its street: put it in the address box when the
+      // customer has not typed one, and redraw the pin line with the distance.
+      const field = document.getElementById('address');
+      if (field && !field.value.trim() && q.pinAddress) field.value = q.pinAddress;
+      refreshPinBox();
+    }
     // Refresh only the numbers. Re-rendering the form here would erase what the
     // customer has already typed — the fee arrives while they are mid-form.
     const panel = document.getElementById('summary-panel');

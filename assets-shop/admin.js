@@ -78,8 +78,9 @@ function orderRow(o) {
       ${pickup ? '<span class="tag-low">PICK UP AT THE LOUNGE</span><br />' : outside ? '<span class="tag-low">OUTSIDE PHNOM PENH</span><br />' : ''}${esc(o.delivery.address)}
       ${!pickup && o.delivery.landmark ? `<br /><span class="mono">Landmark: ${esc(o.delivery.landmark)}</span>` : ''}
       ${pickup ? '' : pin ? `<br /><span class="mono" id="pin-${esc(o.id)}">${pin}</span>
-               <button class="btn btn--ghost btn--small" data-copy="${pin}">Copy pin</button>
-               <br /><span class="mono">Drop this pin in GrabMaps</span>` : '<br /><span class="mono">No pin — use the address</span>'}
+               <a class="pin-link" href="https://maps.google.com/?q=${o.delivery.lat.toFixed(6)},${o.delivery.lon.toFixed(6)}" target="_blank" rel="noopener">Open in Google Maps</a>
+               <br /><button class="btn btn--small" data-grab="${esc(o.id)}">Copy for Grab</button>
+               <button class="btn btn--ghost btn--small" data-copy="${pin}">Copy pin</button>` : '<br /><span class="mono">No pin — use the address</span>'}
       <br /><button class="btn btn--ghost btn--small" data-copy="${esc(o.delivery.address)}">Copy address</button>
     </td>
     <td>
@@ -88,6 +89,17 @@ function orderRow(o) {
       </div>
     </td>
   </tr>`;
+}
+
+// The block the lounge pastes into Grab: who, where, the pin as a link.
+function grabTextFor(o) {
+  const d = o.delivery || {};
+  const lines = [`${o.customer.given} ${o.customer.family}`.trim(), o.customer.phone, d.address || ''];
+  if (d.landmark) lines.push(`Landmark: ${d.landmark}`);
+  if (d.lat != null) lines.push(`Pin: https://maps.google.com/?q=${Number(d.lat).toFixed(6)},${Number(d.lon).toFixed(6)}`);
+  if (d.km) lines.push(`${d.km} km from the lounge`);
+  if (o.note) lines.push(`Note: ${o.note}`);
+  return lines.filter(Boolean).join('\n');
 }
 
 let ordersData = { orders: [], counts: {}, paymentConfigured: false };
@@ -173,6 +185,21 @@ $('view-orders').addEventListener('change', (e) => {
 });
 
 $('view-orders').addEventListener('click', async (e) => {
+  const grab = e.target.closest('[data-grab]');
+  if (grab) {
+    const o = ordersData.orders.find((x) => x.id === grab.dataset.grab);
+    if (o) {
+      try {
+        await navigator.clipboard.writeText(grabTextFor(o));
+        const old = grab.textContent;
+        grab.textContent = 'Copied ✓';
+        setTimeout(() => (grab.textContent = old), 1200);
+      } catch {
+        grab.textContent = 'Copy failed — select the text';
+      }
+    }
+    return;
+  }
   const copy = e.target.closest('[data-copy]');
   if (copy) {
     try {

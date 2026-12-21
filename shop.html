@@ -105,6 +105,13 @@
     </div>
   </footer>
 
+  <!-- The photo lightbox: the whole picture first, then magnified in steps. -->
+  <div class="lightbox" id="lightbox" hidden role="dialog" aria-modal="true" aria-label="Cigar photo">
+    <button type="button" class="lightbox-close" id="lightbox-close" aria-label="Close the photo">&times;</button>
+    <div class="lightbox-stage" id="lightbox-stage"><img id="lightbox-img" alt="" /></div>
+    <p class="lightbox-hint">Click or tap the photo to magnify, again for closer. Esc or &times; closes.</p>
+  </div>
+
   <script src="nav.js"></script>
   <script type="module" src="assets-shop/shop.js"></script>
 </body>
