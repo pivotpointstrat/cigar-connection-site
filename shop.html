@@ -52,8 +52,18 @@
     <div class="shop-tools">
       <input type="search" id="q" placeholder="Search a brand or a cigar…" aria-label="Search the humidor" />
       <select id="brand" aria-label="Filter by brand"><option value="">All brands</option></select>
+      <select id="size" aria-label="Filter by size"><option value="">Any size</option></select>
+      <select id="strength" aria-label="Filter by strength"><option value="">Any strength</option></select>
+      <select id="price" aria-label="Filter by price">
+        <option value="">Any price</option>
+        <option value="12">Under $12</option>
+        <option value="15">Under $15</option>
+        <option value="20">Under $20</option>
+        <option value="30">Under $30</option>
+      </select>
+      <button type="button" class="tool-clear" id="clear-filters" hidden>Clear filters</button>
       <select id="sort" aria-label="Sort">
-        <option value="brand">Brand A–Z</option>
+        <option value="brand">Brand, A to Z</option>
         <option value="price-asc">Price, low to high</option>
         <option value="price-desc">Price, high to low</option>
         <option value="strength">Strength</option>

@@ -63,7 +63,7 @@ function summaryHtml(extra = '') {
     : outside
       ? 'Delivery outside Phnom Penh'
       : `Delivery in Phnom Penh${state.quote ? ` <span class="mono">${state.quote.km} km</span>` : ''}`;
-  const value = pickup ? 'Free' : money(fee);
+  const value = pickup ? 'Free' : fee === 0 ? 'Free' : money(fee);
   return `
     <div class="panel" id="summary-panel">
       <h2>Your order</h2>
@@ -80,7 +80,8 @@ function summaryHtml(extra = '') {
       <div class="summary-line"><span>${label}</span>
         <span>${value}</span></div>
       <div class="summary-line total"><span>Total</span><span>${money(total)}</span></div>
-      ${!pickup && !outside && state.quote ? `<p class="hint" style="font-size:12px;color:var(--muted)">${esc(state.quote.note || '')}</p>` : ''}
+      ${!pickup && fee === 0 && isFreeDelivery() ? `<p class="hint" style="font-size:12px;color:var(--muted)">Free delivery: your cigars come to more than ${money(freeOver())}.</p>` : ''}
+      ${!pickup && !outside && state.quote && fee > 0 ? `<p class="hint" style="font-size:12px;color:var(--muted)">${esc(state.quote.note || '')}</p>` : ''}
       ${extra}
     </div>`;
 }
@@ -89,8 +90,12 @@ function summaryHtml(extra = '') {
 // known before the order, so the button can always show the full number.
 const feeIn = () => Number(state.cfg?.deliveryFee ?? 3);
 const feeOut = () => Number(state.cfg?.outsideFee ?? 7);
+const freeOver = () => Number(state.cfg?.freeDeliveryOver ?? 99);
+// Delivery is free once the cigars alone pass $99, in Phnom Penh and outside.
+const isFreeDelivery = () => cartSubtotal(state.cart) > freeOver();
 function feeNow() {
   if (state.fulfilment === 'pickup') return 0;
+  if (isFreeDelivery()) return 0;
   if (state.fulfilment === 'outside') return feeOut();
   return feeIn(); // flat, the same for every Phnom Penh address; the quote only checks the 15 km
 }
@@ -139,7 +144,8 @@ function addressFields() {
 
 function formHtml() {
   const subtotal = cartSubtotal(state.cart);
-  const short = Math.max(0, (state.cfg?.minOrder || 20) - subtotal);
+  const short = Math.max(0, (state.cfg?.minOrder || 25) - subtotal);
+  const freeDelivery = subtotal > freeOver();
   const pickup = state.fulfilment === 'pickup';
   const delivery = state.fulfilment === 'delivery';
   const outside = state.fulfilment === 'outside';
@@ -182,11 +188,11 @@ function formHtml() {
       <div class="field">
         <label>Delivery or pickup</label>
         <div class="fulfil-row">
-          <button type="button" class="fulfil-btn ${delivery ? 'is-on' : ''}" data-fulfil="delivery" aria-pressed="${delivery}">In Phnom Penh · ${money(feeIn())}</button>
-          <button type="button" class="fulfil-btn ${outside ? 'is-on' : ''}" data-fulfil="outside" aria-pressed="${outside}">Outside Phnom Penh · ${money(feeOut())}</button>
+          <button type="button" class="fulfil-btn ${delivery ? 'is-on' : ''}" data-fulfil="delivery" aria-pressed="${delivery}">In Phnom Penh · ${freeDelivery ? 'Free' : money(feeIn())}</button>
+          <button type="button" class="fulfil-btn ${outside ? 'is-on' : ''}" data-fulfil="outside" aria-pressed="${outside}">Outside Phnom Penh · ${freeDelivery ? 'Free' : money(feeOut())}</button>
           <button type="button" class="fulfil-btn ${pickup ? 'is-on' : ''}" data-fulfil="pickup" aria-pressed="${pickup}">Pick up · Free</button>
         </div>
-        <span class="hint">Delivery in Phnom Penh is a flat ${money(feeIn())} up to ${state.cfg?.maxKm || 15} km. Outside Phnom Penh it is a flat ${money(feeOut())}. Pick up at the lounge is free.</span>
+        <span class="hint">${freeDelivery ? `Delivery is free on this order: the cigars come to more than ${money(freeOver())}.` : `Delivery in Phnom Penh is a flat ${money(feeIn())} up to ${state.cfg?.maxKm || 15} km. Outside Phnom Penh it is a flat ${money(feeOut())}. Pick up at the lounge is free. Free delivery on orders over ${money(freeOver())}.`}</span>
       </div>
 
       ${
@@ -674,7 +680,7 @@ async function quoteFee() {
     if (panel) panel.outerHTML = summaryHtml();
     const btn = document.getElementById('place');
     if (btn) {
-      const short = Math.max(0, (state.cfg?.minOrder || 20) - cartSubtotal(state.cart));
+      const short = Math.max(0, (state.cfg?.minOrder || 25) - cartSubtotal(state.cart));
       btn.textContent = short > 0 ? 'Place order' : placeLabel();
     }
   } catch (err) {
@@ -692,7 +698,7 @@ async function quoteFee() {
   try {
     state.cfg = await api('config');
   } catch {
-    state.cfg = { minOrder: 20 };
+    state.cfg = { minOrder: 25 };
   }
 
   // Prices and stock come from the server before the form is drawn: a price

@@ -9,7 +9,7 @@ const panel = document.getElementById('cart-panel');
 const esc = (s) =>
   String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-let cfg = { minOrder: 20 };
+let cfg = { minOrder: 25 };
 let notes = [];
 
 function render(cart) {
@@ -23,6 +23,8 @@ function render(cart) {
   }
   const subtotal = cartSubtotal(cart);
   const short = Math.max(0, cfg.minOrder - subtotal);
+  const freeOver = Number(cfg.freeDeliveryOver ?? 99);
+  const freeDelivery = subtotal > freeOver;
   panel.innerHTML = `
     ${notes.map((n) => `<div class="notice notice--warn">${esc(n)}</div>`).join('')}
     <ul class="cart-list">
@@ -48,13 +50,19 @@ function render(cart) {
     </ul>
     <div class="cart-totals">
       <div class="row"><span>Subtotal</span><span>${money(subtotal)}</span></div>
-      <div class="row"><span>Delivery</span><span>${money(cfg?.deliveryFee ?? 3)} in Phnom Penh · ${money(cfg?.outsideFee ?? 7)} outside · pick up free</span></div>
+      <div class="row"><span>Delivery</span><span>${
+        freeDelivery
+          ? 'Free on this order'
+          : `${money(cfg?.deliveryFee ?? 3)} in Phnom Penh · ${money(cfg?.outsideFee ?? 7)} outside · pick up free`
+      }</span></div>
       <div class="row total"><span>Total so far</span><span>${money(subtotal)}</span></div>
     </div>
     ${
       short > 0
         ? `<div class="notice notice--warn">Minimum order is ${money(cfg.minOrder)} of cigars (delivery not counted). You are ${money(short)} away.</div>`
-        : ''
+        : !freeDelivery
+          ? `<p class="hint">Delivery is free once the cigars come to more than ${money(freeOver)}.</p>`
+          : ''
     }
     <p style="margin-top:18px;display:flex;gap:10px;flex-wrap:wrap">
       <a class="btn" href="shop.html" style="flex:1 1 160px">Keep browsing</a>

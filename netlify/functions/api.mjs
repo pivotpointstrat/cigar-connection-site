@@ -74,7 +74,10 @@ const CFG = {
   deliveryFee: num(process.env.DELIVERY_FEE, 3.0),
   outsideFee: num(process.env.OUTSIDE_FEE, 7.0),
   maxKm: num(process.env.DELIVERY_MAX_KM, 15),
-  minOrder: num(process.env.MIN_ORDER, 20),
+  minOrder: num(process.env.MIN_ORDER, 25),
+  // Cigars alone past this, and delivery is free (the fee is dropped, the
+  // delivery is not: the address is still checked for the Phnom Penh area).
+  freeDeliveryOver: num(process.env.FREE_DELIVERY_OVER, 99),
   currency: process.env.CURRENCY || 'USD',
   // How long an unpaid order holds its cigars, and the opening hours when no
   // setting has been saved in the admin yet (Phnom Penh time). The site's
@@ -364,9 +367,11 @@ function telegramText(order) {
     `Subtotal: $${order.subtotal.toFixed(2)}`,
     pickup
       ? `Pick up at the lounge, no delivery fee`
-      : outside
-        ? `Delivery outside Phnom Penh: $${order.delivery.fee.toFixed(2)} flat`
-        : `Delivery in Phnom Penh: $${order.delivery.fee.toFixed(2)} flat (${order.delivery.km} km)`,
+      : order.delivery.fee === 0
+        ? `Delivery ${outside ? 'outside Phnom Penh' : `in Phnom Penh (${order.delivery.km} km)`}: free, order over $${CFG.freeDeliveryOver}`
+        : outside
+          ? `Delivery outside Phnom Penh: $${order.delivery.fee.toFixed(2)} flat`
+          : `Delivery in Phnom Penh: $${order.delivery.fee.toFixed(2)} flat (${order.delivery.km} km)`,
     `<b>Total: $${order.total.toFixed(2)}</b>`,
     ``,
     pickup
@@ -435,6 +440,7 @@ function orderLines(order) {
   );
   const out = [...rows, '', `Subtotal: $${order.subtotal.toFixed(2)}`];
   if (order.fulfilment === 'pickup') out.push('Pick up at the lounge: free');
+  else if (order.delivery.fee === 0) out.push(`Delivery: free (order over $${CFG.freeDeliveryOver})`);
   else if (order.fulfilment === 'outside') out.push(`Delivery outside Phnom Penh: $${order.delivery.fee.toFixed(2)}`);
   else out.push(`Delivery in Phnom Penh: $${order.delivery.fee.toFixed(2)} (${order.delivery.km} km)`);
   out.push(`Total: $${order.total.toFixed(2)}`);
@@ -821,6 +827,12 @@ function orderResponse(o) {
 }
 
 // ── routes ──────────────────────────────────────────────────────────────────
+// The delivery fee that is actually charged: free once the cigars alone pass
+// freeDeliveryOver, otherwise the quoted fee (which is 0 for a pick up).
+function deliveryFee(subtotal, quotedFee, freeOver = CFG.freeDeliveryOver) {
+  return Number(subtotal) > freeOver ? 0 : Number(quotedFee) || 0;
+}
+
 export default async (req) => {
   const url = new URL(req.url);
   const path = url.pathname.replace(/^\/api\/?/, '').replace(/\/$/, '');
@@ -833,6 +845,7 @@ export default async (req) => {
       return json(200, {
         currency: CFG.currency,
         minOrder: CFG.minOrder,
+        freeDeliveryOver: CFG.freeDeliveryOver,
         maxKm: CFG.maxKm,
         deliveryFee: CFG.deliveryFee,
         outsideFee: CFG.outsideFee,
@@ -966,7 +979,8 @@ export default async (req) => {
         if (!q.ok) return json(422, { error: q.message, reason: q.reason });
       }
 
-      const total = money(priced.subtotal + q.fee);
+      const feeFor = (subtotal) => deliveryFee(subtotal, q.fee);
+      const total = money(priced.subtotal + feeFor(priced.subtotal));
       // The customer agreed to the number on the button. If a price moved in the
       // admin between the page loading and the click, say so and make them look
       // again rather than charging a total they never saw.
@@ -977,7 +991,7 @@ export default async (req) => {
             error: `The price changed while you were looking. The new total is $${total.toFixed(2)}. Please check it and place the order again.`,
             total,
             subtotal: priced.subtotal,
-            fee: q.fee,
+            fee: feeFor(priced.subtotal),
           });
         }
       }
@@ -995,14 +1009,14 @@ export default async (req) => {
         const priced2 = priceCart(body.cart, cat2.products, await activeHolds());
         if (priced2.error) return { code: 400, body: { error: priced2.error } };
         if (priced2.subtotal !== priced.subtotal) {
-          const now = money(priced2.subtotal + q.fee);
+          const now = money(priced2.subtotal + feeFor(priced2.subtotal));
           return {
             code: 409,
             body: {
               error: `The price changed while you were looking. The new total is $${now.toFixed(2)}. Please check it and place the order again.`,
               total: now,
               subtotal: priced2.subtotal,
-              fee: q.fee,
+              fee: feeFor(priced2.subtotal),
             },
           };
         }
@@ -1024,10 +1038,19 @@ export default async (req) => {
           delivery:
             fulfilment === 'pickup'
               ? { address: pickupLabel, landmark, lat: CFG.shopLat, lon: CFG.shopLon, km: 0, minutes: 0, fee: 0 }
-              : { address, landmark, lat: q.lat, lon: q.lon, km: q.km, minutes: q.minutes, fee: q.fee },
+              : {
+                  address,
+                  landmark,
+                  lat: q.lat,
+                  lon: q.lon,
+                  km: q.km,
+                  minutes: q.minutes,
+                  fee: feeFor(priced2.subtotal),
+                  free: feeFor(priced2.subtotal) === 0 && priced2.subtotal > CFG.freeDeliveryOver,
+                },
           items: priced2.items,
           subtotal: priced2.subtotal,
-          total: money(priced2.subtotal + q.fee),
+          total: money(priced2.subtotal + feeFor(priced2.subtotal)),
           payment: { method: 'khqr', configured: !!process.env.KHQR_STATIC_PAYLOAD },
         };
         await store.setJSON(`order:${order.id}`, order);
@@ -1353,4 +1376,4 @@ export default async (req) => {
 };
 
 // Exported so the pricing rules can be tested without the network.
-export { priceCart, repriceCart, itemUnits, normalisePhone, phoneMatches, khqrTag, khqrCurrency };
+export { priceCart, repriceCart, itemUnits, normalisePhone, phoneMatches, khqrTag, khqrCurrency, deliveryFee };

@@ -5,6 +5,10 @@ const grid = document.getElementById('grid');
 const msg = document.getElementById('grid-msg');
 const q = document.getElementById('q');
 const brandSel = document.getElementById('brand');
+const sizeSel = document.getElementById('size');
+const strengthSel = document.getElementById('strength');
+const priceSel = document.getElementById('price');
+const clearBtn = document.getElementById('clear-filters');
 const sortSel = document.getElementById('sort');
 const countEl = document.getElementById('count');
 const notice = document.getElementById('shop-notice');
@@ -17,13 +21,25 @@ const esc = (s) =>
 
 const strengthRank = { Mild: 1, 'Mild-Medium': 2, Medium: 3, 'Medium-Full': 4, Full: 5 };
 
+// A size like "5 x 54" sorts by its first number (the length), then the gauge.
+function sizeKey(s) {
+  const m = String(s || '').match(/(\d+(?:\.\d+)?)\D+(\d+)/);
+  return m ? [Number(m[1]), Number(m[2])] : [999, 999];
+}
+
 function filtered() {
   const term = q.value.trim().toLowerCase();
   const brand = brandSel.value;
+  const size = sizeSel.value;
+  const strength = strengthSel.value;
+  const priceCap = Number(priceSel.value || 0);
   let list = products.filter((p) => {
     if (brand && p.brand !== brand) return false;
+    if (size && p.size !== size) return false;
+    if (strength && p.strength !== strength) return false;
+    if (priceCap && !(Number(p.price) < priceCap)) return false;
     if (!term) return true;
-    return `${p.brand} ${p.name} ${p.vitola} ${p.strength} ${p.country} ${p.description || ''}`.toLowerCase().includes(term);
+    return `${p.brand} ${p.name} ${p.vitola} ${p.size} ${p.strength} ${p.country} ${p.description || ''}`.toLowerCase().includes(term);
   });
   const s = sortSel.value;
   if (s === 'price-asc') list.sort((a, b) => a.price - b.price);
@@ -77,10 +93,14 @@ function render() {
   const list = filtered();
   countEl.textContent = `${list.length} cigar${list.length === 1 ? '' : 's'}`;
   grid.innerHTML = list.map(card).join('');
+  const filterOn = !!(q.value.trim() || brandSel.value || sizeSel.value || strengthSel.value || priceSel.value);
+  if (clearBtn) clearBtn.hidden = !filterOn;
   if (!list.length) {
     grid.innerHTML = '';
     msg.hidden = false;
-    msg.textContent = 'Nothing in the humidor matches that. Try a brand name, or clear the search.';
+    msg.textContent = products.length
+      ? 'Nothing in the humidor matches those filters. Try a different search, or clear a filter.'
+      : 'The humidor is empty right now. Please check back soon.';
   } else {
     msg.hidden = true;
   }
@@ -104,7 +124,18 @@ grid.addEventListener('click', (e) => {
   }, 1200);
 });
 
-[q, brandSel, sortSel].forEach((el) => el.addEventListener('input', render));
+[q, brandSel, sizeSel, strengthSel, priceSel, sortSel].forEach((el) => el.addEventListener('input', render));
+if (clearBtn) {
+  clearBtn.addEventListener('click', () => {
+    q.value = '';
+    brandSel.value = '';
+    sizeSel.value = '';
+    strengthSel.value = '';
+    priceSel.value = '';
+    render();
+    q.focus();
+  });
+}
 
 (async function start() {
   // The humidor comes from the API and nowhere else: it is the only place the
@@ -123,20 +154,35 @@ grid.addEventListener('click', (e) => {
     showError(msg, err.message || 'The humidor could not be loaded. Please try again.');
   }
 
+  // Every filter list is drawn from the humidor itself: a size or strength that
+  // is not stocked is not offered.
   function drawBrands() {
-    const brands = [...new Set(products.map((x) => x.brand))].sort();
+    const brands = [...new Set(products.map((x) => x.brand).filter(Boolean))].sort();
     brandSel.innerHTML =
       '<option value="">All brands</option>' +
       brands.map((b) => `<option value="${esc(b)}">${esc(b)}</option>`).join('');
+    const sizes = [...new Set(products.map((x) => x.size).filter(Boolean))].sort(
+      (a, b) => sizeKey(a)[0] - sizeKey(b)[0] || sizeKey(a)[1] - sizeKey(b)[1] || a.localeCompare(b)
+    );
+    sizeSel.innerHTML =
+      '<option value="">Any size</option>' +
+      sizes.map((z) => `<option value="${esc(z)}">${esc(z)}</option>`).join('');
+    const strengths = [...new Set(products.map((x) => x.strength).filter(Boolean))].sort(
+      (a, b) => (strengthRank[a] || 9) - (strengthRank[b] || 9) || a.localeCompare(b)
+    );
+    strengthSel.innerHTML =
+      '<option value="">Any strength</option>' +
+      strengths.map((z) => `<option value="${esc(z)}">${esc(z)}</option>`).join('');
   }
 
   function paintNotice() {
-    const min = money(cfg?.minOrder ?? 20);
+    const min = money(cfg?.minOrder ?? 25);
     const feeIn = Number(cfg?.deliveryFee ?? 3);
     const feeOut = Number(cfg?.outsideFee ?? 7);
     const km = cfg?.maxKm ?? 15;
+    const freeOver = money(cfg?.freeDeliveryOver ?? 99);
     const parts = [
-      `Minimum order ${min} · delivery in Phnom Penh ${money(feeIn)} within ${km} km, outside Phnom Penh ${money(feeOut)}, pick up at the lounge free · pay by QR.`,
+      `Minimum order ${min} · delivery in Phnom Penh ${money(feeIn)} within ${km} km, outside Phnom Penh ${money(feeOut)}, both free on orders over ${freeOver} · pick up at the lounge free · pay by QR.`,
     ];
     if (products.some((x) => x.placeholder)) {
       parts.push(

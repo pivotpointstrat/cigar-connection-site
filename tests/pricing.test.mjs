@@ -2,7 +2,7 @@
 // Run with: npm test
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { priceCart, repriceCart, itemUnits, normalisePhone, phoneMatches, khqrTag, khqrCurrency } from '../netlify/functions/api.mjs';
+import { priceCart, repriceCart, itemUnits, normalisePhone, phoneMatches, khqrTag, khqrCurrency, deliveryFee } from '../netlify/functions/api.mjs';
 
 const single = { id: 'c1', brand: 'Test', name: 'Single Only', price: 10, stock: 6, box_of: 25, box_price: null };
 const boxed = { id: 'c2', brand: 'Test', name: 'Boxed', price: 10, stock: 6, box_of: 25, box_price: 220 };
@@ -128,4 +128,16 @@ test('the QR currency is read from the payload, not assumed', () => {
   assert.equal(khqrCurrency('00020101021153031165802KH5904TEST6304ABCD'), 'KHR');
   assert.equal(khqrCurrency('00020101021153038405802KH5904TEST6304ABCD'), 'USD');
   assert.equal(khqrCurrency(''), 'USD');
+});
+
+test('delivery is free once the cigars pass $99, not at $99 itself', () => {
+  assert.equal(deliveryFee(99, 3), 3);
+  assert.equal(deliveryFee(99.01, 3), 0);
+  assert.equal(deliveryFee(120, 7), 0);
+  assert.equal(deliveryFee(40, 3), 3);
+});
+
+test('a pick up is never charged, whatever the subtotal', () => {
+  assert.equal(deliveryFee(40, 0), 0);
+  assert.equal(deliveryFee(120, 0), 0);
 });
