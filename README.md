@@ -27,7 +27,11 @@ cream parchment theme (`assets-shop/parchment.css`), scoped to `.shop-wrap` so
 the dark header and footer keep their own colours. Approved by the client on
 2026-12-21. The reason: the previous black-and-gold shop was too close to the
 Sticks 'n' Smokes product pages (near-identical near-black background and gold
-accents). The admin and the brochure pages stay in the dark theme.
+accents). The admin wears the same parchment (it has no header of its own); the
+brochure pages stay in the dark theme. Product photos are shown whole: the card
+media is square with `object-fit: contain`, and clicking a photo opens a
+lightbox (`shop.html#lightbox`) that magnifies 2x and 3x on click, Esc or the X
+to close.
 
 ## Shop API (`netlify/functions/api.mjs`)
 
@@ -46,6 +50,12 @@ can never be shown.
   Phnom Penh and outside; the fee becomes 0, the 15 km check still runs and the
   order line records `fee: 0, free: true`. `deliveryFee()` holds the rule and
   the unit tests cover the $99 boundary.
+- A dropped pin is looked up in reverse (Nominatim) so the fee answer carries
+  `pinAddress`, the nearest street, sangkat and khan. The checkout fills the
+  address box from it when the customer has not typed one, shows the pin as a
+  Google Maps link, and has a "Copy for Grab" block (name, phone, address,
+  landmark, pin link, distance). The admin has the same block and map link on
+  each order, and the Telegram alert carries the link.
 - The checkout sends the total the customer saw (`expectedTotal`). If a price
   or the fee moved since the page loaded, the order is refused with 409 and the
   new total, and the page redraws the cart instead of charging it.
