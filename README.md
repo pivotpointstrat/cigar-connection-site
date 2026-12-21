@@ -28,3 +28,39 @@ the dark header and footer keep their own colours. Approved by the client on
 2026-12-21. The reason: the previous black-and-gold shop was too close to the
 Sticks 'n' Smokes product pages (near-identical near-black background and gold
 accents). The admin and the brochure pages stay in the dark theme.
+
+## Shop API (`netlify/functions/api.mjs`)
+
+One Netlify function serves the catalogue, the cart re-price, the fee, the
+checkout, the order lookup and the admin. The shop reads the humidor only from
+`/api/products`; there is no copy of the list in the page, so a stale catalogue
+can never be shown.
+
+### Rules the API holds to
+- Stock is counted per product across the whole cart: two lines of the same
+  cigar, or a box plus singles, add up before the stock is checked. Stock is
+  counted in cigars, a box is `box_of` cigars, and the box size is stored on the
+  order line so a later edit to `box_of` cannot change an old order.
+- The checkout sends the total the customer saw (`expectedTotal`). If a price
+  or the fee moved since the page loaded, the order is refused with 409 and the
+  new total, and the page redraws the cart instead of charging it.
+- The idempotency key is tied to the phone on the order: the same key with the
+  same phone answers with the first order, with another phone it is refused.
+- Status only moves along the steps the admin buttons show: awaiting_payment to
+  paid or cancelled; paid to delivering, refunded or cancelled; delivering to
+  delivered or refunded; delivered to refunded.
+- Writes to the catalogue and the stock run under a blob lock (`withLock`), so
+  two requests cannot both see the last cigar. A paid order that the humidor
+  could not fully cover records `stockShort` on itself.
+- Limits per connection: 10 accepted orders per 10 minutes, 10 wrong admin
+  passwords per 15 minutes, 30 failed order lookups per 10 minutes. Only
+  failures count for lookups, so the 12-second status poll is never throttled.
+- `netlify/functions/cleanup.mjs` runs at 03:00 UTC daily: it deletes `rl:*`,
+  stale `lock:*` and `idem:*` older than 7 days. Orders are never deleted.
+- `netlify.toml` sets CSP, nosniff, Referrer-Policy, X-Frame-Options and
+  Permissions-Policy on every page.
+
+### Tests
+`npm test` runs `tests/pricing.test.mjs`: duplicate cart lines, boxes over
+stock, held stock, re-price notes, old order lines without `units`, and the
+phone formats customers actually type.
