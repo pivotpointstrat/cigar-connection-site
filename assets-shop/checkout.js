@@ -422,8 +422,9 @@ function paymentHtml() {
 
 // Says where the lounge will reach the customer, when a Telegram ID was given.
 function receiptLine(o) {
-  const tg = (o.customer && o.customer.telegram) || state.telegram || '';
-  if (!tg) return '';
+  const raw = ((o.customer && o.customer.telegram) || state.telegram || '').trim();
+  if (!raw) return '';
+  const tg = raw.startsWith('@') ? raw : `@${raw}`;
   return `<p class="hint">Your Telegram: <b>${esc(tg)}</b>. The lounge will message you there about this order.</p>`;
 }
 
