@@ -85,3 +85,13 @@ can never be shown.
 `npm test` runs `tests/pricing.test.mjs`: duplicate cart lines, boxes over
 stock, held stock, re-price notes, old order lines without `units`, and the
 phone formats customers actually type.
+
+## Print pieces: the shop QR (`print/`)
+`print/shop-qr.svg` and `shop-qr.png` encode https://cigarconnectionpp.com/shop
+(Netlify serves the shop on /shop as well as /shop.html). The two print-ready
+PDFs are rendered from the HTML beside them with Chromium print-to-PDF:
+`shop-qr-poster-a4.pdf` (A4 poster) and `shop-qr-table-a5.pdf` (A5 landscape
+table card). Both use the shop parchment palette; the QR is an SVG path, so it
+stays sharp at any size. After editing the HTML, re-render by opening it and
+calling Page.printToPDF with printBackground and preferCSSPageSize. Check a new
+code with a decode (jsQR) before sending it to a printer.
