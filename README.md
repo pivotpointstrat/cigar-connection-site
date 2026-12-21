@@ -59,6 +59,12 @@ can never be shown.
   stale `lock:*` and `idem:*` older than 7 days. Orders are never deleted.
 - `netlify.toml` sets CSP, nosniff, Referrer-Policy, X-Frame-Options and
   Permissions-Policy on every page.
+- The payment QR is a KHQR payload in the `KHQR_STATIC_PAYLOAD` environment
+  variable, never in the code. The payload carries its own currency (tag 53):
+  a riel QR (116) cannot be paid in dollars, so the checkout shows the riel
+  amount to type, converted at `KHQR_KHR_RATE` (default 4000). The payer name
+  comes from `KHQR_PAYEE_NAME`, and the account name printed on the QR comes
+  from the payload itself.
 
 ### Tests
 `npm test` runs `tests/pricing.test.mjs`: duplicate cart lines, boxes over
