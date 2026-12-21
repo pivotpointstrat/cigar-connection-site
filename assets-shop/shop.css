@@ -89,9 +89,9 @@
 }
 .card-zoom {
   all: unset;
+  position: absolute;
+  inset: 0;
   display: block;
-  width: 100%;
-  height: 100%;
   cursor: zoom-in;
 }
 .card-zoom:focus-visible { outline: 2px solid var(--brass); outline-offset: -4px; }
