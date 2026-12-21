@@ -5,10 +5,11 @@
  * scale from the black-and-gold look that the brochure pages (and the
  * competition) use, so nobody can mistake the two shops for one brand.
  *
- * Loaded after shop.css, on shop.html, cart.html and checkout.html only.
- * The header and the footer stay dark: the theme is scoped to .shop-wrap, so
- * the custom properties die at the edge of <main> and the site chrome keeps
- * its root colours. The admin is not themed at all.
+ * Loaded after shop.css, on shop.html, cart.html, checkout.html and the admin.
+ * On the shop pages the header and the footer stay dark: the theme is scoped
+ * to .shop-wrap, so the custom properties die at the edge of <main> and the
+ * site chrome keeps its root colours. The admin has no header of its own, so
+ * the whole page is paper.
  */
 
 body.theme-parchment {
@@ -82,3 +83,19 @@ body.theme-parchment .form-error {
 body.theme-parchment .pay-amount { background: rgba(122, 74, 53, .06); }
 body.theme-parchment .qr-box { box-shadow: 0 0 0 1px var(--line); }
 body.theme-parchment .pin-value { color: var(--muted); }
+
+/* ── the admin on paper ─────────────────────────────────────────────────────
+   The admin is worked in all day, so it wears the same cream as the shop
+   rather than a black sheet with gold on it. Its own colours that were chosen
+   for a dark page are darkened here so the text still reads. */
+body.theme-parchment .admin-thumb--none { color: rgba(122, 74, 53, 0.55); }
+body.theme-parchment .hum-tools input[type="search"],
+body.theme-parchment .hum-tools select {
+  background: var(--ink);
+  color: var(--cream);
+}
+body.theme-parchment .status-pill { border-color: var(--line); color: var(--muted); }
+body.theme-parchment .status-pill[data-s="awaiting_payment"] { color: var(--ember); border-color: rgba(163, 78, 33, 0.45); }
+body.theme-parchment .status-pill[data-s="paid"] { color: #2f6b33; border-color: rgba(47, 107, 51, 0.45); }
+body.theme-parchment .status-pill[data-s="cancelled"] { color: #8a2f2f; border-color: rgba(138, 47, 47, 0.4); }
+body.theme-parchment .status-pill[data-s="delivered"] { color: var(--muted); }
