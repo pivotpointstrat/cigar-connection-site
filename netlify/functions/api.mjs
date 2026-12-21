@@ -22,6 +22,25 @@ const digits = (s) => String(s == null ? '' : s).replace(/\D/g, '');
 // A placeholder payload is set on purpose so the QR screen can be tested before
 // the lounge's real KHQR exists. It must never read as a live payment code.
 const isLivePayload = (p) => !!p && !/placeholder|not[-_ ]?live|dummy/i.test(String(p));
+// A KHQR payload is a string of tagged fields: two digits of tag, two of length,
+// then that many characters. Only a few of the tags matter to the shop.
+function khqrTag(payload, tag) {
+  const s = String(payload || '');
+  let i = 0;
+  while (i + 4 <= s.length) {
+    const t = s.slice(i, i + 2);
+    const len = Number(s.slice(i + 2, i + 4));
+    if (!Number.isFinite(len) || len < 0) return null;
+    const v = s.slice(i + 4, i + 4 + len);
+    if (t === tag) return v;
+    i += 4 + len;
+  }
+  return null;
+}
+// Tag 53 is the currency the QR itself carries: 116 is riel, 840 is the dollar.
+// A riel QR cannot be paid in dollars, so the checkout has to say the riel
+// amount to type, not the dollar one.
+const khqrCurrency = (payload) => (khqrTag(payload, '53') === '116' ? 'KHR' : 'USD');
 // Compare two phone numbers in the one shape they are stored in, so 012 345 678,
 // 12 345 678 and +855 12 345 678 all match the same order.
 const phoneMatches = (stored, given) => {
@@ -64,6 +83,7 @@ const CFG = {
   orderRateMax: num(process.env.ORDER_RATE_MAX, 10),
   loginRateMax: num(process.env.LOGIN_RATE_MAX, 10),
   lookupRateMax: num(process.env.LOOKUP_RATE_MAX, 30),
+  khrRate: num(process.env.KHQR_KHR_RATE, 4000),
   openHour: num(process.env.OPEN_HOUR, 11),
   closeHour: num(process.env.CLOSE_HOUR, 23),
 };
@@ -589,6 +609,21 @@ function publicOrder(o) {
   };
 }
 
+// What the pages need to know about the payment QR, without the payload itself:
+// whether it is live, whose name is on it, which currency it carries and the
+// riel rate to show the amount in when it is a riel QR.
+function paymentInfo() {
+  const payload = process.env.KHQR_STATIC_PAYLOAD || '';
+  return {
+    configured: !!payload,
+    live: isLivePayload(payload),
+    payee: process.env.KHQR_PAYEE_NAME || 'Cigar Connection',
+    currency: khqrCurrency(payload),
+    accountName: khqrTag(payload, '59') || '',
+    khrRate: CFG.khrRate,
+  };
+}
+
 // ── admin gate ──────────────────────────────────────────────────────────────
 async function adminToken() {
   const pw = process.env.ADMIN_PASSWORD;
@@ -801,11 +836,7 @@ export default async (req) => {
         maxKm: CFG.maxKm,
         deliveryFee: CFG.deliveryFee,
         outsideFee: CFG.outsideFee,
-        payment: {
-          configured: !!process.env.KHQR_STATIC_PAYLOAD,
-          live: isLivePayload(process.env.KHQR_STATIC_PAYLOAD),
-          payee: process.env.KHQR_PAYEE_NAME || 'Cigar Connection',
-        },
+        payment: paymentInfo(),
         pickup: {
           label: process.env.PICKUP_LABEL || 'Cigar Connection, upstairs at Paparazzi, Riverside',
           lat: CFG.shopLat,
@@ -824,7 +855,8 @@ export default async (req) => {
       return json(200, {
         payload,
         payee: process.env.KHQR_PAYEE_NAME || 'Cigar Connection',
-        currency: CFG.currency,
+        currency: khqrCurrency(payload),
+        khrRate: CFG.khrRate,
         live: isLivePayload(payload),
       });
     }
@@ -1321,4 +1353,4 @@ export default async (req) => {
 };
 
 // Exported so the pricing rules can be tested without the network.
-export { priceCart, repriceCart, itemUnits, normalisePhone, phoneMatches };
+export { priceCart, repriceCart, itemUnits, normalisePhone, phoneMatches, khqrTag, khqrCurrency };

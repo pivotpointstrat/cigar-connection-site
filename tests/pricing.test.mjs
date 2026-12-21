@@ -2,7 +2,7 @@
 // Run with: npm test
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { priceCart, repriceCart, itemUnits, normalisePhone, phoneMatches } from '../netlify/functions/api.mjs';
+import { priceCart, repriceCart, itemUnits, normalisePhone, phoneMatches, khqrTag, khqrCurrency } from '../netlify/functions/api.mjs';
 
 const single = { id: 'c1', brand: 'Test', name: 'Single Only', price: 10, stock: 6, box_of: 25, box_price: null };
 const boxed = { id: 'c2', brand: 'Test', name: 'Boxed', price: 10, stock: 6, box_of: 25, box_price: 220 };
@@ -112,4 +112,20 @@ test('phone numbers match the way a customer might type them', () => {
   assert.equal(phoneMatches('+85512345678', '+855 12 345 678'), true);
   assert.equal(phoneMatches('+85512345678', '012 345'), false);
   assert.equal(phoneMatches('+85512345678', '012 999 999'), false);
+});
+
+test('a KHQR payload is read by its tags', () => {
+  // A made-up payload in the same shape: tag, two-digit length, value.
+  const payload = '00020101021153031165802KH5904TEST6304ABCD';
+  assert.equal(khqrTag(payload, '53'), '116');
+  assert.equal(khqrTag(payload, '59'), 'TEST');
+  assert.equal(khqrTag(payload, '58'), 'KH');
+  assert.equal(khqrTag(payload, '54'), null);
+  assert.equal(khqrTag('', '53'), null);
+});
+
+test('the QR currency is read from the payload, not assumed', () => {
+  assert.equal(khqrCurrency('00020101021153031165802KH5904TEST6304ABCD'), 'KHR');
+  assert.equal(khqrCurrency('00020101021153038405802KH5904TEST6304ABCD'), 'USD');
+  assert.equal(khqrCurrency(''), 'USD');
 });

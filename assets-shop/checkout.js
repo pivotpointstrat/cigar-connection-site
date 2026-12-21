@@ -254,6 +254,14 @@ function paymentHtml() {
   const paid = paidStatus(o.status);
   const claimed = o.payment && o.payment.claimed;
   const payee = (state.cfg && state.cfg.payment && state.cfg.payment.payee) || 'Cigar Connection';
+  const payCur = (state.cfg && state.cfg.payment && state.cfg.payment.currency) || 'USD';
+  const khrRate = Number((state.cfg && state.cfg.payment && state.cfg.payment.khrRate) || 4000);
+  const accountName = (state.cfg && state.cfg.payment && state.cfg.payment.accountName) || '';
+  // A QR can carry its own currency: a riel QR cannot be paid in dollars, so
+  // the amount to type is the riel one. The dollar total is still shown.
+  const riel = Math.round(o.total * khrRate);
+  const rielText = riel.toLocaleString('en-US');
+  const typeAmount = payCur === 'KHR' ? `${rielText} riel` : money(o.total);
 
   let payBlock = '';
   if (!paid && o.status !== 'cancelled') {
@@ -267,12 +275,22 @@ function paymentHtml() {
                  This is a test code, not a live payment code yet. Do not send money.</div>`
         }
         <div class="pay-amount">
-          <span>Enter this exact amount in your banking app</span>
-          <strong>${money(o.total)}</strong>
+          <span>${payCur === 'KHR' ? 'Enter this exact amount in your banking app, in riel' : 'Enter this exact amount in your banking app'}</span>
+          <strong>${payCur === 'KHR' ? `${rielText}៛` : money(o.total)}</strong>
+          ${
+            payCur === 'KHR'
+              ? `<span class="sub">${money(o.total)} at ${khrRate.toLocaleString('en-US')} riel to the dollar</span>`
+              : ''
+          }
         </div>
         <div class="qr-box" id="qr-box"></div>
         <p class="hint" style="text-align:center">Scan with the ABA mobile app (or any Bakong app), pay
-          <b>${esc(payee)}</b>, then type the amount ${money(o.total)}.</p>
+          <b>${esc(payee)}</b>, then type the amount ${typeAmount}.</p>
+        ${
+          accountName && accountName.toUpperCase() !== 'CIGAR CONNECTION'
+            ? `<p class="hint" style="text-align:center">The account is in the name of <b>${esc(accountName)}</b>, the bar the lounge is in. That is the name you will see in your banking app.</p>`
+            : ''
+        }
         ${
           claimed
             ? `<div class="notice" id="paid-notice">
