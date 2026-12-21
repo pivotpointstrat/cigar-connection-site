@@ -202,12 +202,19 @@ body.lightbox-open { overflow: hidden; }
 .cart-line .line-meta { font-size: 13px; color: var(--muted); }
 .cart-line .line-total { font-size: 18px; color: var(--parchment); text-align: right; font-weight: 600; }
 .qty { display: inline-flex; align-items: center; gap: 2px; margin-top: 8px; }
-.qty button {
+.qty [data-dec], .qty [data-inc] {
   width: 40px; height: 40px; border-radius: var(--radius, 4px);
   background: transparent; border: 1px solid var(--line); color: var(--cream);
   font-size: 18px; cursor: pointer;
 }
 .qty span { min-width: 34px; text-align: center; font-weight: 600; }
+/* The Remove button sits beside the stepper: it sizes to its own label, not
+   to the 40px square the - and + use. */
+.qty .qty-del {
+  width: auto; height: 40px; padding: 0 14px; margin-left: 10px;
+  font-size: 12px; letter-spacing: .14em; text-transform: uppercase;
+}
+.qty .qty-del:hover { color: var(--brass); border-color: var(--brass); }
 .cart-totals { border-top: 1px solid var(--line); padding-top: 14px; margin-top: 20px; display: flex; flex-direction: column; gap: 8px; }
 .cart-totals .row { display: flex; justify-content: space-between; color: var(--muted); font-size: 14px; }
 .cart-totals .row.total { color: var(--parchment); font-size: 20px; font-weight: 600; padding-top: 6px; border-top: 1px solid var(--line); }

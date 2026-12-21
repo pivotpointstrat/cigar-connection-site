@@ -40,7 +40,7 @@ function render(cart) {
               <button type="button" data-dec="${esc(l.key)}" aria-label="One fewer">−</button>
               <span>${l.qty}</span>
               <button type="button" data-inc="${esc(l.key)}" aria-label="One more">+</button>
-              <button type="button" class="btn btn--ghost btn--small" data-del="${esc(l.key)}" style="margin-left:8px">Remove</button>
+              <button type="button" class="btn btn--ghost btn--small qty-del" data-del="${esc(l.key)}">Remove</button>
             </div>
           </div>
           <div class="line-total">${money(l.unit * l.qty)}</div>
