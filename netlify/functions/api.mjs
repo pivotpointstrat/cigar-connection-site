@@ -22,12 +22,14 @@ const digits = (s) => String(s == null ? '' : s).replace(/\D/g, '');
 // A placeholder payload is set on purpose so the QR screen can be tested before
 // the lounge's real KHQR exists. It must never read as a live payment code.
 const isLivePayload = (p) => !!p && !/placeholder|not[-_ ]?live|dummy/i.test(String(p));
+// Compare two phone numbers in the one shape they are stored in, so 012 345 678,
+// 12 345 678 and +855 12 345 678 all match the same order.
 const phoneMatches = (stored, given) => {
-  const a = digits(stored);
-  const b = digits(given);
-  if (a.length < 6 || b.length < 6) return false;
+  const a = normalisePhone(stored);
+  const b = normalisePhone(given);
+  if (a === '+855' || b === '+855') return false;
   if (a === b) return true;
-  return a.length >= 8 && b.length >= 8 && (a.endsWith(b) || b.endsWith(a));
+  return a.length >= 11 && b.length >= 11 && (a.endsWith(b) || b.endsWith(a));
 };
 // Cambodian numbers arrive as 012 345 678, +855 12 345 678 or 85512345678.
 // They are stored in one shape, +855XXXXXXXX, so a customer matches their own

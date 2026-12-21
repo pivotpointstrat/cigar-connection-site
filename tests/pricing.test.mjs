@@ -107,5 +107,9 @@ test('phone numbers match the way a customer might type them', () => {
   assert.equal(normalisePhone('012 345 678'), '+85512345678');
   assert.equal(normalisePhone('+855 12 345 678'), '+85512345678');
   assert.equal(phoneMatches('+85512345678', '12 345 678'), true);
+  assert.equal(phoneMatches('+85512345678', '012 345 678'), true);
+  assert.equal(phoneMatches('+85512345678', '855 12 345 678'), true);
+  assert.equal(phoneMatches('+85512345678', '+855 12 345 678'), true);
+  assert.equal(phoneMatches('+85512345678', '012 345'), false);
   assert.equal(phoneMatches('+85512345678', '012 999 999'), false);
 });
