@@ -91,12 +91,63 @@ export function cartCount(cart = getCart()) {
   return cart.reduce((s, l) => s + Number(l.qty), 0);
 }
 
+let lastCount = null;
+
 export function paintBadge() {
   const n = cartCount();
   document.querySelectorAll('[data-cart-count]').forEach((el) => {
     el.textContent = String(n);
     el.style.display = n ? '' : 'none';
   });
+  const grew = lastCount != null && n > lastCount;
+  document.querySelectorAll('.cart-badge').forEach((el) => {
+    el.classList.toggle('has-items', n > 0);
+    el.setAttribute('aria-label', n ? `Cart, ${n} cigar${n === 1 ? '' : 's'}` : 'Cart, empty');
+    if (grew) {
+      el.classList.remove('is-bump');
+      void el.offsetWidth;
+      el.classList.add('is-bump');
+    }
+  });
+  lastCount = n;
+  paintCartBar(grew);
+}
+
+// A bar that stands at the foot of the shop page while there is something in the
+// cart. It slides up when the first cigar goes in and pulses whenever the cart
+// grows, so a buyer who has scrolled away is told there is an order waiting. The
+// cart and checkout pages are their own reminder, so no bar there.
+function paintCartBar(bump = false) {
+  const page = (location.pathname.split('/').pop() || '').toLowerCase();
+  const quiet = page === 'cart.html' || page === 'checkout.html' || page === 'admin.html';
+  const n = cartCount();
+  let bar = document.getElementById('cart-bar');
+  if (quiet || !n) {
+    if (bar) bar.remove();
+    document.body.classList.remove('has-cart-bar');
+    return;
+  }
+  const fresh = !bar;
+  if (!bar) {
+    bar = document.createElement('a');
+    bar.id = 'cart-bar';
+    bar.className = 'cart-bar';
+    bar.href = 'cart.html';
+    bar.setAttribute('role', 'status');
+    bar.setAttribute('aria-live', 'polite');
+    document.body.appendChild(bar);
+  }
+  bar.setAttribute('aria-label', `${n} cigar${n === 1 ? '' : 's'} in your cart. View cart.`);
+  bar.innerHTML =
+    `<span class="cart-bar-n">${n}</span>` +
+    `<span class="cart-bar-text">${n === 1 ? 'cigar' : 'cigars'} in your cart</span>` +
+    `<span class="cart-bar-go">View cart \u2192</span>`;
+  document.body.classList.add('has-cart-bar');
+  if (!fresh && bump) {
+    bar.classList.remove('is-bump');
+    void bar.offsetWidth;
+    bar.classList.add('is-bump');
+  }
 }
 
 // Small helper so every page talks to the API the same way and shows the same
