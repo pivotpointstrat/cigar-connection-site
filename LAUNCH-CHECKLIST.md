@@ -18,7 +18,7 @@ Updated 21 December 2026. Live: https://cigarconnectionpp.com · Shop: /shop (an
 
 - Orders: 1. CC-20261221-XWND, Paul Jaemsen, $44.45, Enclave Habano + Hemingway Classic, delivery 1.11 km. Status awaiting_payment, "I have paid" tapped 08:12:52 UTC. Placed before the USD switch, so it was presented in riel (177,800 riel at 4000).
 - Shop hours: 12:00–22:00, not paused. Payment: live USD. Min order $25, free delivery over $99.
-- Shop is still noindex, not in the nav, not in the sitemap.
+- Shop is indexed now, in the nav (Order Online pill) and in the sitemap; the legal page is live.
 
 ## Checklist
 
@@ -29,8 +29,8 @@ Updated 21 December 2026. Live: https://cigarconnectionpp.com · Shop: /shop (an
 - [ ] **Rotate the Cigar Connection bot token** (it was pasted in chat on 20 Dec). BotFather /revoke or /token, set it in Netlify env, redeploy, place a test order and confirm the alert still arrives.
 - [ ] **Add the lounge to the Telegram alert.** TELEGRAM_CHAT_ID is only 8531617023 (yours). The manager or lounge group has to press Start on @cigar_connection_bot (or add it to a group), then read getUpdates and set the chat id(s) comma-separated.
 - [ ] **Fix the public bot links.** Every page and the JSON-LD link t.me/cigarconnectionpp_bot (a real bot named "Cigar Connection"), but nothing answers it. Either wire it (hours, order status, "talk to the lounge") or point the links to @cigar_connection_bot and drop the rest.
-- [ ] **Add the legal pages.** Terms of sale, Privacy Policy, Delivery and returns/refund, age policy. None exist today, and checkout collects name, phone, Telegram, address and a GPS pin. Link them in the footer and add a line at checkout.
-- [ ] **Unhide the shop.** Remove noindex from shop.html (keep cart/checkout noindex), add "Order online" to the nav and footer, add /shop to sitemap.xml, submit the sitemap.
+- [x] **Legal pages built** (`legal.html`): terms of sale, delivery and returns, privacy, age policy. Linked from every footer. Still to do: add a short "By placing this order you agree to the terms" line and a legal link at checkout.
+- [x] **Shop unhidden:** noindex removed from shop.html (cart/checkout stay noindex), Order Online pill in the nav on all 8 pages, in the footer and on cigars.html, /shop and legal.html in sitemap.xml. Still to do: submit the sitemap in Search Console.
 
 ### P1 — before real traffic
 

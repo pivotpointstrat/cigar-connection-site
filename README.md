@@ -11,6 +11,9 @@ Static site — plain HTML/CSS, no build step. Open `index.html` and it works.
 - `cigars.html` — the walk-in humidor and the houses we carry
 - `private-hire.html` — reserving the lounge for a group
 - `visit.html` — hours, address, how to find the stairs
+- `shop.html`, `cart.html`, `checkout.html` — the online humidor, cart and checkout (see below)
+- `admin.html` — the lounge's admin: orders, the humidor, shop hours
+- `legal.html` — terms of sale, delivery and returns, privacy, age policy (linked from every footer)
 - `404.html` — not-found page
 
 ## Deploying
