@@ -145,6 +145,24 @@ p { margin: 0 0 18px; color: var(--muted); }
 }
 .nav a:hover, .nav a[aria-current="page"] { color: var(--brass); }
 
+/* The one loud link in the header: order online. */
+.nav a.nav-order {
+  color: var(--brass);
+  border: 1px solid var(--brass);
+  border-radius: 100px;
+  padding: 6px 14px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.nav a.nav-order:hover { background: rgba(201, 162, 74, 0.14); color: var(--brass); }
+@media (max-width: 1120px) {
+  .nav { gap: 18px; }
+  .nav a.nav-order { padding: 5px 11px; letter-spacing: 0.1em; }
+}
+
 /* ---------- Buttons ---------- */
 
 .btn {
@@ -297,6 +315,10 @@ textarea { min-height: 120px; resize: vertical; }
 .footer-grid a { display: block; color: var(--muted); margin-bottom: 8px; }
 .footer-grid a:hover { color: var(--brass-soft); }
 .footer-legal { margin-top: 44px; padding-top: 22px; border-top: 1px solid var(--line); color: #7d766c; font-size: 0.82rem; }
+.footer-legal-links { margin-top: 10px; color: #7d766c; font-size: 0.82rem; }
+.footer-legal-links a { color: #9a9388; text-decoration: underline; text-underline-offset: 3px; }
+.footer-legal-links a:hover { color: var(--brass); }
+.footer-legal-links span { opacity: .5; }
 
 /* ---------- Accessibility ---------- */
 
@@ -523,3 +545,16 @@ img { height: auto; }
 @media (max-width: 700px) {
   :root { --header-h: 62px; }
 }
+
+/* ---------- Legal page ---------- */
+
+.legal { max-width: 760px; }
+.legal h1 { font-size: clamp(2.2rem, 5vw, 3.4rem); }
+.legal h2 { font-size: clamp(1.6rem, 3vw, 2rem); margin: 52px 0 12px; }
+.legal h3 { font-family: var(--sans); font-size: 0.74rem; font-weight: 600; letter-spacing: 0.2em; text-transform: uppercase; color: var(--brass); margin: 28px 0 8px; }
+.legal p, .legal li { color: var(--muted); }
+.legal ul { margin: 0 0 18px; padding-left: 22px; }
+.legal li { margin-bottom: 8px; }
+.legal a { text-decoration: underline; text-underline-offset: 3px; }
+.legal .legal-meta { font-size: 0.84rem; color: #7d766c; letter-spacing: 0.04em; }
+.legal hr { border: 0; border-top: 1px solid var(--line); margin: 40px 0 0; }
