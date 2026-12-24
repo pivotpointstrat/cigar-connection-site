@@ -299,6 +299,7 @@ function formHtml() {
         ${placeLabel()}
       </button>
       <p class="hint" style="margin-top:10px">Nothing is charged until you scan the QR on the next screen.</p>
+      <p class="hint" style="margin-top:6px">By placing this order you agree to the <a href="legal.html#terms">terms of sale</a>, <a href="legal.html#delivery">delivery and returns</a> and <a href="legal.html#privacy">privacy policy</a>.</p>
     </form>
     ${summaryHtml()}
   </div>`;
