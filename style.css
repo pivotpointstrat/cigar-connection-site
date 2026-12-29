@@ -517,6 +517,12 @@ img { height: auto; }
   }
   html.js .nav a:last-child { border-bottom: 0; }
   html.js .nav a[aria-current="page"] { background: rgba(201, 162, 74, 0.07); }
+  /* The buy button stays a button inside the open panel, not a plain row. */
+  html.js .nav a.nav-order {
+    margin: 12px 24px 2px; padding: 12px 18px; text-align: center;
+    border: 1px solid var(--brass); border-radius: 100px;
+    font-size: 0.9rem; letter-spacing: 0.12em;
+  }
 
   /* the page behind the open panel must not scroll */
   body.nav-open { overflow: hidden; }
