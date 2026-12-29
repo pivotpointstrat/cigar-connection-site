@@ -750,6 +750,38 @@ async function getSettings() {
   };
 }
 
+// ── offers ──────────────────────────────────────────────────────────────────
+// The "Current offers" cards, edited in the admin and shown on the home page
+// and the cigars page. One JSON document under offers. The public list only
+// ever returns the offers switched on.
+function cleanOffer(raw) {
+  const o = raw || {};
+  const str = (v, n) => String(v == null ? '' : v).trim().slice(0, n);
+  const order = Number(o.order);
+  return {
+    id: str(o.id, 40) || `of-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`,
+    title: str(o.title, 90),
+    when: str(o.when, 90),
+    price: str(o.price, 40),
+    body: str(o.body, 700),
+    fine: str(o.fine, 240),
+    image: str(o.image, 200) || null,
+    alt: str(o.alt, 200),
+    order: Number.isFinite(order) ? order : 0,
+    active: o.active !== false,
+  };
+}
+
+async function getOffers() {
+  const doc = await shopStore().get('offers', { type: 'json' }).catch(() => null);
+  const list = Array.isArray(doc && doc.offers) ? doc.offers.map(cleanOffer) : [];
+  return list.sort((a, b) => a.order - b.order || a.title.localeCompare(b.title));
+}
+
+async function saveOffers(offers) {
+  await shopStore().setJSON('offers', { note: 'Edited in the admin', offers });
+}
+
 function phnomHour() {
   const h = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Phnom_Penh', hour: 'numeric', hour12: false }).format(new Date());
   return Number(h) % 24;
@@ -944,6 +976,12 @@ export default async (req) => {
     if (path === 'products' && method === 'GET') {
       const cat = await catalogue();
       return json(200, { ...cat, products: cat.products.filter((p) => !p.hidden) });
+    }
+
+    // The offers switched on, in the order the admin set.
+    if (path === 'offers' && method === 'GET') {
+      const offers = (await getOffers()).filter((o) => o.active);
+      return json(200, { offers });
     }
 
     if (path === 'fee' && method === 'POST') {
@@ -1315,6 +1353,38 @@ export default async (req) => {
       });
     }
 
+    // Offers: everything, including the ones switched off and any draft.
+    if (path === 'admin/offers' && method === 'GET') {
+      return json(200, { offers: await getOffers() });
+    }
+
+    if (path === 'admin/offers' && method === 'POST') {
+      const body = await req.json().catch(() => ({}));
+      return await withLock('catalogue', async () => {
+        const offers = await getOffers();
+
+        if (body.action === 'delete') {
+          const i = offers.findIndex((o) => o.id === String(body.id || ''));
+          if (i < 0) return json(404, { error: 'That offer is not in the list.' });
+          const [gone] = offers.splice(i, 1);
+          await saveOffers(offers);
+          if (gone && typeof gone.image === 'string' && gone.image.startsWith('/api/image/')) {
+            await shopStore().delete(`image:${gone.image.slice('/api/image/'.length)}`).catch(() => {});
+          }
+          return json(200, { ok: true, offers });
+        }
+
+        if (body.action !== 'save') return json(400, { error: 'Unknown action.' });
+        const clean = cleanOffer(body.offer || {});
+        if (!clean.title) return json(400, { error: 'An offer needs a title.' });
+        const i = offers.findIndex((o) => o.id === clean.id);
+        if (i < 0) offers.push(clean);
+        else offers[i] = clean;
+        await saveOffers(offers);
+        return json(200, { ok: true, offer: clean, offers });
+      });
+    }
+
     // A photo comes in as a data URL, already shrunk in the browser. It is kept
     // in the same blob store as the catalogue and served back from /api/image.
     if (path === 'admin/upload' && method === 'POST') {
@@ -1432,4 +1502,4 @@ export default async (req) => {
 };
 
 // Exported so the pricing rules can be tested without the network.
-export { priceCart, repriceCart, itemUnits, normalisePhone, phoneMatches, normaliseTelegram, khqrTag, khqrCurrency, deliveryFee };
+export { priceCart, repriceCart, itemUnits, normalisePhone, phoneMatches, normaliseTelegram, khqrTag, khqrCurrency, deliveryFee, cleanOffer };

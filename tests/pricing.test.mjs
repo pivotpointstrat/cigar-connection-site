@@ -2,7 +2,7 @@
 // Run with: npm test
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { priceCart, repriceCart, itemUnits, normalisePhone, phoneMatches, normaliseTelegram, khqrTag, khqrCurrency, deliveryFee } from '../netlify/functions/api.mjs';
+import { priceCart, repriceCart, itemUnits, normalisePhone, phoneMatches, normaliseTelegram, khqrTag, khqrCurrency, deliveryFee, cleanOffer } from '../netlify/functions/api.mjs';
 
 const single = { id: 'c1', brand: 'Test', name: 'Single Only', price: 10, stock: 6, box_of: 25, box_price: null };
 const boxed = { id: 'c2', brand: 'Test', name: 'Boxed', price: 10, stock: 6, box_of: 25, box_price: 220 };
@@ -157,4 +157,27 @@ test('a Telegram ID is tidied to @name', () => {
   assert.equal(normaliseTelegram('https://t.me/cigarfan'), '@cigarfan');
   assert.equal(normaliseTelegram(' t.me/cigarfan/ '), '@cigarfan');
   assert.equal(normaliseTelegram(''), '');
+});
+
+
+test('an offer keeps its id and trims its fields', () => {
+  const o = cleanOffer({ id: 'of-1', title: '  Weekly specials  ', when: ' Monday – Sunday ', price: ' from $4.99 ', order: '2' });
+  assert.equal(o.id, 'of-1');
+  assert.equal(o.title, 'Weekly specials');
+  assert.equal(o.when, 'Monday – Sunday');
+  assert.equal(o.order, 2);
+  assert.equal(o.active, true);
+});
+
+test('a new offer gets an id and is on the site unless told otherwise', () => {
+  const a = cleanOffer({ title: 'New' });
+  assert.match(a.id, /^of-/);
+  assert.equal(a.active, true);
+  const b = cleanOffer({ title: 'Draft', active: false });
+  assert.equal(b.active, false);
+});
+
+test('an offer image is null when empty', () => {
+  assert.equal(cleanOffer({ title: 'x', image: '' }).image, null);
+  assert.equal(cleanOffer({ title: 'x', image: '/images/x.jpg' }).image, '/images/x.jpg');
 });

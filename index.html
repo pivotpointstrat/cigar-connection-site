@@ -44,7 +44,7 @@
     "telephone": "+855 31 777 2840",
     "openingHoursSpecification": [{
       "@type": "OpeningHoursSpecification",
-      "dayOfWeek": ["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"],
+      "dayOfWeek": ["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"],
       "opens": "11:00",
       "closes": "23:00"
     }],
@@ -76,6 +76,7 @@
         <a href="cigars.html">Cigars</a>
         <a href="private-hire.html">Private Hire</a>
         <a href="visit.html">Visit</a>
+        <a href="shop.html" class="nav-order nav-buy">Buy cigars</a>
       </nav>
         <button class="nav-toggle" type="button" aria-label="Menu"
                 aria-expanded="false" aria-controls="main-nav">
@@ -261,9 +262,9 @@
           <hr class="rule" />
         </div>
 
-        <div class="grid grid-2">
+        <div class="grid grid-2" id="offers-grid">
           <div class="offer">
-            <img src="images/pairing-guinness.jpg" alt="A cigar and a pint of Guinness on the table" / decoding="async" loading="lazy" decoding="async">
+            <img src="images/pairing-guinness.jpg" alt="A cigar and a pint of Guinness on the table" loading="lazy" decoding="async" />
             <div class="offer-body">
               <p class="offer-when">Daily · 12pm – 4pm</p>
               <h3>House Cigar</h3>
@@ -277,18 +278,13 @@
           </div>
 
           <div class="offer">
-            <img src="images/food-steak.jpg" alt="Grilled steak served on a wooden board" / decoding="async" loading="lazy" decoding="async">
+            <img src="images/weekly-specials.jpg" alt="Paparazzi weekly specials poster: pasta Monday $4.99, steak night Wednesday and Saturday, Sunday roast" loading="lazy" decoding="async" />
             <div class="offer-body">
-              <p class="offer-when">Monday – Saturday · 12pm – 4pm</p>
-              <h3>Half-Price Food</h3>
-              <p class="offer-price">50% off</p>
-              <p>
-                <strong>50% off the whole food menu</strong> with the purchase of any cigar.
-                Order from the kitchen downstairs and eat it up here.
-              </p>
-              <!-- TBC: the client's poster says "September Cigar & Dine Exclusive" — this is a
-                   monthly promotion, so the month must be updated or the copy generalised. -->
-              <p class="offer-fine">This month's Cigar &amp; Dine exclusive. Terms and conditions apply.</p>
+              <p class="offer-when">Monday – Sunday</p>
+              <h3>Paparazzi weekly specials</h3>
+              <p class="offer-price">from $4.99</p>
+              <p>Monday · Pasta, $4.99<br />Tuesday · Chicken Cordon Bleu, $7.95<br />Wednesday and Saturday · Steak night: Brazilian tenderloin $14.95, Australian $19.95<br />Thursday · Fish &amp; chips, $5<br />Friday · Slow-cooked ribs, $12.95<br />Friday and Saturday · 50% off oysters: six Miyagi and two Prosecco, $10<br />Sunday · Sunday roast: $6.95 (11am–4pm), $8.95 (4pm–11pm)</p>
+              <p class="offer-fine">Paparazzi Bar &amp; Kitchen weekly specials. Prices as listed. Cannot be combined with other promotions.</p>
             </div>
           </div>
         </div>
@@ -316,7 +312,7 @@
           <div>
             <p class="fact-label">Hours</p>
             <!-- TBC: Paparazzi's hours — confirm the lounge keeps the same -->
-            <p class="fact-value">Mon–Sat<br />11am – 11pm</p>
+            <p class="fact-value">Mon–Sun<br />11am – 11pm</p>
           </div>
           <div>
             <p class="fact-label">Phone</p>
@@ -371,10 +367,12 @@
         &copy; <span id="year">2026</span> Cigar Connection · 179 E0 Preah Sisowath Quay, Phnom Penh, Cambodia
       </p>
       <p class="footer-legal-links"><a href="legal.html#terms">Terms of sale</a> <span aria-hidden="true">·</span> <a href="legal.html#delivery">Delivery &amp; returns</a> <span aria-hidden="true">·</span> <a href="legal.html#privacy">Privacy</a></p>
+      <p class="footer-credit">Site by Nordkant Studio, Stockholm</p>
     </div>
   </footer>
 
   <script>document.getElementById('year').textContent = new Date().getFullYear();</script>
   <script src="nav.js" defer></script>
+  <script type="module" src="assets-shop/offers.js"></script>
 </body>
 </html>

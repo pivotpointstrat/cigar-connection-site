@@ -36,6 +36,7 @@
       <div class="tabs" role="tablist">
         <button role="tab" id="tab-orders" aria-selected="true">Orders <span data-order-count></span></button>
         <button role="tab" id="tab-catalogue" aria-selected="false">The humidor</button>
+        <button role="tab" id="tab-offers" aria-selected="false">Offers</button>
         <button role="tab" id="tab-settings" aria-selected="false">Shop hours</button>
       </div>
       <div id="pay-warning"></div>
@@ -112,6 +113,70 @@
         </form>
 
         <div id="hum-table"></div>
+      </div>
+
+      <div id="view-offers" hidden>
+        <div class="hum-tools">
+          <button id="o-add" class="btn" type="button">+ Add an offer</button>
+        </div>
+
+        <form id="offer-form" class="panel" hidden>
+          <h2 id="o-form-title">Add an offer</h2>
+          <input type="hidden" id="o-id" />
+
+          <div class="field">
+            <label for="o-title">Title</label>
+            <input id="o-title" required maxlength="90" placeholder="Paparazzi weekly specials" />
+          </div>
+
+          <div class="field--row">
+            <div class="field"><label for="o-when">When</label><input id="o-when" maxlength="90" placeholder="Monday – Sunday" /></div>
+            <div class="field"><label for="o-price">Price</label><input id="o-price" maxlength="40" placeholder="$9.99 or 50% off" /></div>
+          </div>
+
+          <div class="field">
+            <label for="o-body">Details</label>
+            <textarea id="o-body" rows="5" maxlength="700" placeholder="One line per day or item. Line breaks are kept."></textarea>
+          </div>
+
+          <div class="field">
+            <label for="o-fine">Fine print</label>
+            <input id="o-fine" maxlength="240" placeholder="Cannot be combined with other promotions." />
+          </div>
+
+          <div class="field">
+            <label for="o-photo">Photo</label>
+            <div class="photo-row">
+              <img id="o-photo-preview" class="photo-preview" alt="" hidden />
+              <div class="photo-controls">
+                <input id="o-photo" type="file" accept="image/*" />
+                <button class="btn btn--ghost btn--small" type="button" id="o-photo-clear" hidden>Remove photo</button>
+                <p class="hint">Shown on the left of the card. A poster or a phone photo is fine. It is resized before upload.</p>
+              </div>
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="o-alt">Photo description (alt text)</label>
+            <input id="o-alt" maxlength="200" placeholder="What the picture shows, for screen readers" />
+          </div>
+
+          <div class="field--row">
+            <div class="field"><label for="o-order">Order (lowest first)</label><input id="o-order" inputmode="numeric" placeholder="0" /></div>
+            <div class="field field--check">
+              <label for="o-active">Show on the site</label>
+              <input id="o-active" type="checkbox" checked />
+            </div>
+          </div>
+
+          <div class="form-actions">
+            <button class="btn" type="submit">Save offer</button>
+            <button class="btn btn--ghost" type="button" id="o-cancel">Cancel</button>
+            <button class="btn btn--ghost" type="button" id="o-delete" hidden>Delete</button>
+          </div>
+        </form>
+
+        <div id="offers-list"></div>
       </div>
 
       <div id="view-settings" hidden>

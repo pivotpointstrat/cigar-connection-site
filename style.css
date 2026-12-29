@@ -319,6 +319,7 @@ textarea { min-height: 120px; resize: vertical; }
 .footer-legal-links a { color: #9a9388; text-decoration: underline; text-underline-offset: 3px; }
 .footer-legal-links a:hover { color: var(--brass); }
 .footer-legal-links span { opacity: .5; }
+.footer-credit { margin-top: 8px; color: #6f695f; font-size: 0.76rem; letter-spacing: 0.04em; }
 
 /* ---------- Accessibility ---------- */
 

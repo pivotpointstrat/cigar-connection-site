@@ -505,24 +505,197 @@ $('product-form').addEventListener('submit', async (e) => {
   }
 });
 
+// ── offers ──────────────────────────────────────────────────────────────────
+// The cards under "Current offers". Saving one here puts it on the home page
+// and the cigars page straight away; switching it off takes it down.
+const off = { all: [] };
+let editingOfferId = null;
+let offerPhoto = null;
+let offerPhotoRemoved = false;
+
+async function loadOffers() {
+  try {
+    const data = await api('admin/offers');
+    off.all = data.offers || [];
+    renderOffers();
+  } catch (err) {
+    if (err.status === 401) return showLogin();
+    $('offers-list').innerHTML = `<div class="form-error">${esc(err.message)}</div>`;
+  }
+}
+
+function offerRow(o) {
+  const thumb = o.image
+    ? `<img class="admin-thumb" src="${esc(o.image)}" alt="" loading="lazy" />`
+    : `<span class="admin-thumb admin-thumb--none" aria-hidden="true">${esc((o.title || '?').slice(0, 2))}</span>`;
+  return `
+  <tr>
+    <td>${thumb}</td>
+    <td>
+      <strong>${esc(o.title)}</strong>
+      ${o.when ? `<br /><span class="mono">${esc(o.when)}</span>` : ''}
+      ${o.price ? `<br /><span class="mono">${esc(o.price)}</span>` : ''}
+      ${o.active ? '' : '<br /><span class="tag-low">hidden</span>'}
+    </td>
+    <td>${esc((o.body || '').split('\n')[0] || '')}</td>
+    <td><button class="btn btn--ghost btn--small" type="button" data-offer="${esc(o.id)}">Edit</button></td>
+  </tr>`;
+}
+
+function renderOffers() {
+  $('offers-list').innerHTML = off.all.length
+    ? `<div style="overflow-x:auto">
+         <table class="admin-table">
+           <thead><tr><th>Photo</th><th>Offer</th><th>Details</th><th></th></tr></thead>
+           <tbody>${off.all.map(offerRow).join('')}</tbody>
+         </table>
+       </div>`
+    : '<div class="notice">No offers yet. An offer saved here shows on the home page and the cigars page.</div>';
+}
+
+$('offers-list').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-offer]');
+  if (b) openOfferForm(b.getAttribute('data-offer'));
+});
+
+function paintOfferPhoto(src) {
+  const img = $('o-photo-preview');
+  if (src) {
+    img.src = src;
+    img.hidden = false;
+    $('o-photo-clear').hidden = false;
+  } else {
+    img.removeAttribute('src');
+    img.hidden = true;
+    $('o-photo-clear').hidden = true;
+  }
+}
+
+function openOfferForm(id) {
+  editingOfferId = id || null;
+  offerPhoto = null;
+  offerPhotoRemoved = false;
+  const o = id ? off.all.find((x) => String(x.id) === String(id)) : null;
+  $('o-form-title').textContent = o ? 'Edit offer' : 'Add an offer';
+  $('o-delete').hidden = !o;
+  $('o-id').value = o ? o.id : '';
+  $('o-title').value = o ? o.title || '' : '';
+  $('o-when').value = o ? o.when || '' : '';
+  $('o-price').value = o ? o.price || '' : '';
+  $('o-body').value = o ? o.body || '' : '';
+  $('o-fine').value = o ? o.fine || '' : '';
+  $('o-alt').value = o ? o.alt || '' : '';
+  $('o-order').value = o ? o.order ?? 0 : 0;
+  $('o-active').checked = o ? o.active !== false : true;
+  $('o-photo').value = '';
+  paintOfferPhoto(o ? o.image : null);
+  $('offer-form').hidden = false;
+  $('offer-form').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  $('o-title').focus();
+}
+
+$('o-add').addEventListener('click', () => openOfferForm(null));
+$('o-cancel').addEventListener('click', () => {
+  $('offer-form').hidden = true;
+  editingOfferId = null;
+});
+
+$('o-photo').addEventListener('change', async () => {
+  const file = $('o-photo').files && $('o-photo').files[0];
+  if (!file) return;
+  try {
+    offerPhoto = await shrinkImage(file, 1400);
+    offerPhotoRemoved = false;
+    paintOfferPhoto(offerPhoto);
+  } catch {
+    alert('That photo could not be read. Try another one.');
+  }
+});
+
+$('o-photo-clear').addEventListener('click', () => {
+  offerPhoto = null;
+  offerPhotoRemoved = true;
+  $('o-photo').value = '';
+  paintOfferPhoto(null);
+});
+
+$('o-delete').addEventListener('click', async () => {
+  if (!editingOfferId) return;
+  if (!confirm('Delete this offer? It comes off the site straight away.')) return;
+  try {
+    await api('admin/offers', { method: 'POST', body: JSON.stringify({ action: 'delete', id: editingOfferId }) });
+    $('offer-form').hidden = true;
+    editingOfferId = null;
+    await loadOffers();
+  } catch (err) {
+    alert(err.message);
+  }
+});
+
+$('offer-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const submit = e.target.querySelector('[type="submit"]');
+  submit.disabled = true;
+  try {
+    let image = null;
+    if (offerPhoto) {
+      const up = await api('admin/upload', { method: 'POST', body: JSON.stringify({ dataUrl: offerPhoto }) });
+      image = up.url;
+    } else if (offerPhotoRemoved) {
+      image = null;
+    } else if (editingOfferId) {
+      image = (off.all.find((x) => String(x.id) === editingOfferId) || {}).image || null;
+    }
+    const offer = {
+      id: editingOfferId || undefined,
+      title: $('o-title').value,
+      when: $('o-when').value,
+      price: $('o-price').value,
+      body: $('o-body').value,
+      fine: $('o-fine').value,
+      alt: $('o-alt').value,
+      order: Number($('o-order').value || 0),
+      image,
+      active: $('o-active').checked,
+    };
+    if (!offer.title.trim()) {
+      alert('An offer needs a title.');
+      return;
+    }
+    await api('admin/offers', { method: 'POST', body: JSON.stringify({ action: 'save', offer }) });
+    $('offer-form').hidden = true;
+    editingOfferId = null;
+    await loadOffers();
+  } catch (err) {
+    alert(err.message);
+  } finally {
+    submit.disabled = false;
+  }
+});
+
 // ── tabs + sign-in ──────────────────────────────────────────────────────────
 let tab = 'orders';
 function setTab(next) {
   tab = next;
   $('tab-orders').setAttribute('aria-selected', String(next === 'orders'));
   $('tab-catalogue').setAttribute('aria-selected', String(next === 'catalogue'));
+  $('tab-offers').setAttribute('aria-selected', String(next === 'offers'));
   $('tab-settings').setAttribute('aria-selected', String(next === 'settings'));
   $('view-orders').hidden = next !== 'orders';
   $('view-catalogue').hidden = next !== 'catalogue';
+  $('view-offers').hidden = next !== 'offers';
   $('view-settings').hidden = next !== 'settings';
-  $('admin-title').textContent = next === 'orders' ? 'Orders' : next === 'catalogue' ? 'The humidor' : 'Shop hours';
+  $('admin-title').textContent = next === 'orders' ? 'Orders' : next === 'catalogue' ? 'The humidor' : next === 'offers' ? 'Offers' : 'Shop hours';
   $('admin-sub').textContent = next === 'orders'
     ? 'Newest first. Mark paid once the money lands, then hand the address and pin to the driver.'
     : next === 'catalogue'
       ? 'What the shop sells. Add a cigar, set its price, photo and count. The count moves down when an order is marked paid.'
-      : 'Whether the shop takes orders, and the hours it does. Phnom Penh time.';
+      : next === 'offers'
+        ? 'The cards under Current offers on the home page and the cigars page. Save one and it is on the site.'
+        : 'Whether the shop takes orders, and the hours it does. Phnom Penh time.';
   if (next === 'orders') loadOrders();
   else if (next === 'catalogue') loadHumidor();
+  else if (next === 'offers') loadOffers();
   else loadSettings();
 }
 
@@ -562,6 +735,7 @@ $('s-save').addEventListener('click', async () => {
 
 $('tab-orders').addEventListener('click', () => setTab('orders'));
 $('tab-catalogue').addEventListener('click', () => setTab('catalogue'));
+$('tab-offers').addEventListener('click', () => setTab('offers'));
 $('tab-settings').addEventListener('click', () => setTab('settings'));
 
 $('login-form').addEventListener('submit', async (e) => {

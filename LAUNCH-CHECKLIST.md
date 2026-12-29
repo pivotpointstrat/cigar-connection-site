@@ -60,7 +60,7 @@ Updated 21 December 2026. Live: https://cigarconnectionpp.com · Shop: /shop (an
 ## Verify commands
 
 ```
-cd /opt/data/projects/pivot-point/cigar-connection
+cd cigar-connection
 npm test                                            # 17/17
 curl -s https://cigarconnectionpp.com/api/config    # minOrder 25, freeDeliveryOver 99, payment.currency USD
 ```

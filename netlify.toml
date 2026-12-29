@@ -30,6 +30,45 @@
   to = "/shop.html"
   status = 200
 
+# Working files that sit beside the site are not part of the site: the notes,
+# the package files, the function source and the tests. Ask for one and you get
+# the 404 page instead of the file.
+[[redirects]]
+  from = "/README.md"
+  to = "/404.html"
+  status = 404
+  force = true
+[[redirects]]
+  from = "/LAUNCH-CHECKLIST.md"
+  to = "/404.html"
+  status = 404
+  force = true
+[[redirects]]
+  from = "/CLIENT-CONTENT-REQUEST.md"
+  to = "/404.html"
+  status = 404
+  force = true
+[[redirects]]
+  from = "/package.json"
+  to = "/404.html"
+  status = 404
+  force = true
+[[redirects]]
+  from = "/package-lock.json"
+  to = "/404.html"
+  status = 404
+  force = true
+[[redirects]]
+  from = "/netlify/*"
+  to = "/404.html"
+  status = 404
+  force = true
+[[redirects]]
+  from = "/tests/*"
+  to = "/404.html"
+  status = 404
+  force = true
+
 # Images never change under the same filename, so cache them hard.
 [[headers]]
   for = "/images/*"
