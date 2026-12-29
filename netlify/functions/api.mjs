@@ -1267,6 +1267,35 @@ export default async (req) => {
       return json(200, { orders, counts, paymentConfigured: !!process.env.KHQR_STATIC_PAYLOAD });
     }
 
+    // Admin-only check of the order alerts: sends a short message to every
+    // chat in TELEGRAM_CHAT_ID and says what each one answered. It exists so a
+    // missing alert can be pinned on the config instead of guessed at.
+    if (path === 'admin/telegram-test' && method === 'POST') {
+      const token = process.env.TELEGRAM_BOT_TOKEN;
+      const chats = String(process.env.TELEGRAM_CHAT_ID || '')
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const results = [];
+      for (const chat of chats) {
+        try {
+          const r = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+              chat_id: chat,
+              text: 'Cigar Connection admin: test message from the site.',
+              parse_mode: 'HTML',
+            }),
+          });
+          results.push({ chat: chat.slice(-4), ok: r.ok, status: r.status, reply: r.ok ? '' : (await r.text()).slice(0, 200) });
+        } catch (err) {
+          results.push({ chat: chat.slice(-4), ok: false, error: String((err && err.message) || err).slice(0, 200) });
+        }
+      }
+      return json(200, { count: chats.length, results });
+    }
+
     if (path === 'admin/order' && method === 'POST') {
       const body = await req.json().catch(() => ({}));
       const id = String(body.id || '');
