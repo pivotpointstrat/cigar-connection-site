@@ -37,6 +37,17 @@ if (grid) {
         return;
       }
       grid.innerHTML = offers.map(card).join('');
+      // A tall poster is unreadable squeezed into the side column: give it the
+      // full width on top of its own card.
+      grid.querySelectorAll('.offer img').forEach((img) => {
+        const fit = () => {
+          if (img.naturalHeight && img.naturalHeight > img.naturalWidth * 1.05) {
+            img.closest('.offer').classList.add('offer--stack');
+          }
+        };
+        if (img.complete) fit();
+        else img.addEventListener('load', fit);
+      });
     })
     .catch(() => {
       // Keep the cards already in the page.
