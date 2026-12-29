@@ -240,11 +240,10 @@ grid.addEventListener('click', (e) => {
   function paintNotice() {
     const min = money(cfg?.minOrder ?? 25);
     const feeIn = Number(cfg?.deliveryFee ?? 3);
-    const feeOut = Number(cfg?.outsideFee ?? 7);
     const km = cfg?.maxKm ?? 15;
     const freeOver = money(cfg?.freeDeliveryOver ?? 99);
     const parts = [
-      `Minimum order ${min} · delivery in Phnom Penh ${money(feeIn)} within ${km} km, outside Phnom Penh ${money(feeOut)}, both free on orders over ${freeOver} · pick up at the lounge free · pay by QR.`,
+      `Minimum order ${min} · delivery in Phnom Penh ${money(feeIn)} within ${km} km, free on orders over ${freeOver} · pick up at the lounge free · pay by QR.`,
     ];
     if (products.some((x) => x.placeholder)) {
       parts.push(

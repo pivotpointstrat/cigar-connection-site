@@ -56,14 +56,11 @@ function recalledOrder() {
 function summaryHtml(extra = '') {
   const subtotal = cartSubtotal(state.cart);
   const pickup = state.fulfilment === 'pickup';
-  const outside = state.fulfilment === 'outside';
   const fee = feeNow();
   const total = fee == null ? subtotal : Math.round((subtotal + fee) * 100) / 100;
   const label = pickup
     ? 'Pick up at the lounge'
-    : outside
-      ? 'Delivery outside Phnom Penh'
-      : `Delivery in Phnom Penh${state.quote ? ` <span class="mono">${state.quote.km} km</span>` : ''}`;
+    : `Delivery in Phnom Penh${state.quote ? ` <span class="mono">${state.quote.km} km</span>` : ''}`;
   const value = pickup ? 'Free' : fee === 0 ? 'Free' : money(fee);
   return `
     <div class="panel" id="summary-panel">
@@ -82,22 +79,20 @@ function summaryHtml(extra = '') {
         <span>${value}</span></div>
       <div class="summary-line total"><span>Total</span><span>${money(total)}</span></div>
       ${!pickup && fee === 0 && isFreeDelivery() ? `<p class="hint" style="font-size:12px;color:var(--muted)">Free delivery: your cigars come to more than ${money(freeOver())}.</p>` : ''}
-      ${!pickup && !outside && state.quote && fee > 0 ? `<p class="hint" style="font-size:12px;color:var(--muted)">${esc(state.quote.note || '')}</p>` : ''}
+      ${!pickup && state.quote && fee > 0 ? `<p class="hint" style="font-size:12px;color:var(--muted)">${esc(state.quote.note || '')}</p>` : ''}
       ${extra}
     </div>`;
 }
 
-// The two flat delivery prices, and pick up which is free. All three are
-// known before the order, so the button can always show the full number.
+// Two choices: delivery in Phnom Penh at one flat fee, or pick up which is
+// free. Both are known before the order, so the button can show the full number.
 const feeIn = () => Number(state.cfg?.deliveryFee ?? 3);
-const feeOut = () => Number(state.cfg?.outsideFee ?? 7);
 const freeOver = () => Number(state.cfg?.freeDeliveryOver ?? 99);
-// Delivery is free once the cigars alone pass $99, in Phnom Penh and outside.
+// Delivery is free once the cigars alone pass $99. We only deliver in Phnom Penh.
 const isFreeDelivery = () => cartSubtotal(state.cart) > freeOver();
 function feeNow() {
   if (state.fulfilment === 'pickup') return 0;
   if (isFreeDelivery()) return 0;
-  if (state.fulfilment === 'outside') return feeOut();
   return feeIn(); // flat, the same for every Phnom Penh address; the quote only checks the 15 km
 }
 
@@ -108,20 +103,13 @@ function placeLabel() {
   return fee == null ? 'Place order' : `Place order · ${money(subtotal + fee)}`;
 }
 
-// The address block for either delivery: inside Phnom Penh (with a pin, so the
-// 15 km can be checked) or outside Phnom Penh (flat fee, no distance).
+// The address block: inside Phnom Penh, with a pin so the 15 km can be checked.
 function addressFields() {
-  const outside = state.fulfilment === 'outside';
   return `
       <div class="field">
-        <label for="address">${outside ? 'Delivery address (outside Phnom Penh)' : 'Delivery address'}</label>
-        <textarea id="address" name="address" required
-          placeholder="${outside ? 'e.g. Street 4, Trapeang Kong, Kampong Speu' : 'e.g. N28, Street 01, Borey Sambath Meanheng 3, Niroth, Chbar Ampov'}"></textarea>
-        <span class="hint">${
-          outside
-            ? 'Street, sangkat and province, so the lounge knows where it goes.'
-            : 'Type it exactly as your delivery app (Grab) shows it. The lounge sends this wording and the pin to the driver.'
-        }</span>
+        <label for="address">Delivery address</label>
+        <textarea id="address" name="address" required></textarea>
+        <span class="hint">Type it exactly as your delivery app (Grab) shows it. The lounge sends this wording and the pin to the driver.</span>
       </div>
 
       <div class="field">
@@ -129,14 +117,10 @@ function addressFields() {
         <input id="landmark" name="landmark" placeholder="e.g. blue gate, next to Lucky Market, 3rd floor" />
       </div>
 
-      ${
-        outside
-          ? `<div class="notice" id="outside-note">Flat ${money(feeOut())} shipping outside Phnom Penh. The lounge will call you to confirm how it is sent.</div>`
-          : `<div class="field">
+      <div class="field">
         <span class="field-label">Exact spot (optional)</span>
         <div id="pin-box">${pinBoxHtml()}</div>
-      </div>`
-      }`;
+      </div>`;
 }
 
 // The pin and what Grab needs. A pin on its own is two numbers, so its street
@@ -227,7 +211,6 @@ function formHtml() {
   const freeDelivery = subtotal > freeOver();
   const pickup = state.fulfilment === 'pickup';
   const delivery = state.fulfilment === 'delivery';
-  const outside = state.fulfilment === 'outside';
   return `
   <div class="checkout-grid">
     <form class="panel" id="details-form" novalidate>
@@ -268,10 +251,9 @@ function formHtml() {
         <label>Delivery or pickup</label>
         <div class="fulfil-row">
           <button type="button" class="fulfil-btn ${delivery ? 'is-on' : ''}" data-fulfil="delivery" aria-pressed="${delivery}">In Phnom Penh · ${freeDelivery ? 'Free' : money(feeIn())}</button>
-          <button type="button" class="fulfil-btn ${outside ? 'is-on' : ''}" data-fulfil="outside" aria-pressed="${outside}">Outside Phnom Penh · ${freeDelivery ? 'Free' : money(feeOut())}</button>
           <button type="button" class="fulfil-btn ${pickup ? 'is-on' : ''}" data-fulfil="pickup" aria-pressed="${pickup}">Pick up · Free</button>
         </div>
-        <span class="hint">${freeDelivery ? `Delivery is free on this order: the cigars come to more than ${money(freeOver())}.` : `Delivery in Phnom Penh is a flat ${money(feeIn())} up to ${state.cfg?.maxKm || 15} km. Outside Phnom Penh it is a flat ${money(feeOut())}. Pick up at the lounge is free. Free delivery on orders over ${money(freeOver())}.`}</span>
+        <span class="hint">${freeDelivery ? `Delivery is free on this order: the cigars come to more than ${money(freeOver())}.` : `Delivery in Phnom Penh is a flat ${money(feeIn())} up to ${state.cfg?.maxKm || 15} km. Pick up at the lounge is free. Free delivery on orders over ${money(freeOver())}.`}</span>
       </div>
 
       ${
@@ -556,7 +538,7 @@ function bindForm() {
   // Delivery or pickup: the form is redrawn from state, so what was typed stays.
   document.querySelectorAll('[data-fulfil]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const next = ['delivery', 'outside', 'pickup'].includes(btn.dataset.fulfil) ? btn.dataset.fulfil : 'delivery';
+      const next = ['delivery', 'pickup'].includes(btn.dataset.fulfil) ? btn.dataset.fulfil : 'delivery';
       if (next === state.fulfilment) return;
       state.fulfilment = next;
       render();
@@ -730,7 +712,7 @@ function bindLookup() {
 }
 
 async function quoteFee() {
-  if (state.fulfilment !== 'delivery') return; // pick up and outside Phnom Penh are flat, nothing to look up
+  if (state.fulfilment !== 'delivery') return; // pick up is flat, nothing to look up
   const address = document.getElementById('address')?.value.trim() || '';
   const key = `${address}|${state.pin?.lat || ''}|${state.pin?.lon || ''}`;
   if (state.quoting || (state.quote && state.quoteFor === key)) return;

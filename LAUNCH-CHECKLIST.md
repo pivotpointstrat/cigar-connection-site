@@ -6,7 +6,7 @@ Updated 21 December 2026. Live: https://cigarconnectionpp.com · Shop: /shop (an
 
 - 23 cigars in the humidor, all with a photo and a description. 20 in stock, 3 at zero (Excalibur Robusto Grande, Skull 77 Unico, D8 Pirámides Palo Alto).
 - Prices, sizes, strengths, origins and notes loaded from the cards. Two box prices are set: D8 (box of 20, $459) and Excalibur (box of 10, $139).
-- Checkout: name, phone (any format), Telegram ID, delivery by pin or outside Phnom Penh or pickup, note, age confirmation. Minimum $25 of cigars, delivery free over $99, $3 in Phnom Penh (15 km), $7 outside, pickup free.
+- Checkout: name, phone (any format), Telegram ID, delivery in Phnom Penh by pin or pickup, note, age confirmation. Minimum $25 of cigars, delivery free over $99, $3 in Phnom Penh (15 km), pickup free. Delivery in Phnom Penh only.
 - Payment: live KHQR in USD (payload currency tag switched from KHR 116 to USD 840, CRC recomputed), pay screen shows dollars only, payee PAPARAZZI BAR AND KITCHEN.
 - Admin: orders list, status flow (paid → delivering → delivered, refund with note), humidor editor (add, edit, hide, delete, stock adjust), shop hours and pause, Copy for Grab per order, map link.
 - Telegram alert to the lounge on every new order; both the checkout and the admin have Copy for Grab with the pin link.

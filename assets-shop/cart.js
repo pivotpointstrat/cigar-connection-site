@@ -53,7 +53,7 @@ function render(cart) {
       <div class="row"><span>Delivery</span><span>${
         freeDelivery
           ? 'Free on this order'
-          : `${money(cfg?.deliveryFee ?? 3)} in Phnom Penh · ${money(cfg?.outsideFee ?? 7)} outside · pick up free`
+          : `${money(cfg?.deliveryFee ?? 3)} in Phnom Penh · pick up free`
       }</span></div>
       <div class="row total"><span>Total so far</span><span>${money(subtotal)}</span></div>
     </div>

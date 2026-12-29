@@ -83,9 +83,8 @@ const CFG = {
   shopLat: num(process.env.SHOP_LAT, 11.5657),
   shopLon: num(process.env.SHOP_LON, 104.928),
   // Phnom Penh delivery is one flat fee for any address up to maxKm from the
-  // lounge. Outside Phnom Penh is another flat fee, wherever it is going.
+  // lounge. We deliver in Phnom Penh only.
   deliveryFee: num(process.env.DELIVERY_FEE, 3.0),
-  outsideFee: num(process.env.OUTSIDE_FEE, 7.0),
   maxKm: num(process.env.DELIVERY_MAX_KM, 15),
   minOrder: num(process.env.MIN_ORDER, 25),
   // Cigars alone past this, and delivery is free (the fee is dropped, the
@@ -225,7 +224,7 @@ async function quote({ address, lat, lon }) {
       ok: false,
       reason: 'outside_area',
       km: money(route.km),
-      message: `That address is ${route.km.toFixed(1)} km from the lounge, past our ${CFG.maxKm} km Phnom Penh delivery area. Choose Outside Phnom Penh for flat $${CFG.outsideFee.toFixed(2)}, or call the lounge.`,
+      message: `That address is ${route.km.toFixed(1)} km from the lounge, past our ${CFG.maxKm} km Phnom Penh delivery area. We deliver in Phnom Penh only, so choose pick up at the lounge or call us on ${LOUNGE_PHONE}.`,
     };
   }
   const fee = money(CFG.deliveryFee);
@@ -933,7 +932,6 @@ export default async (req) => {
         freeDeliveryOver: CFG.freeDeliveryOver,
         maxKm: CFG.maxKm,
         deliveryFee: CFG.deliveryFee,
-        outsideFee: CFG.outsideFee,
         payment: paymentInfo(),
         pickup: {
           label: process.env.PICKUP_LABEL || 'Cigar Connection, upstairs at Paparazzi, Riverside',
@@ -1036,7 +1034,12 @@ export default async (req) => {
       const phone = normalisePhone(body.phone);
       const telegramRaw = String(body.telegram || '').trim().slice(0, 80);
       const telegram = normaliseTelegram(telegramRaw);
-      const fulfilment = ['pickup', 'outside'].includes(body.fulfilment) ? body.fulfilment : 'delivery';
+      // We deliver in Phnom Penh only. An old page asking for outside is
+      // refused, never quietly turned into a city delivery.
+      if (body.fulfilment === 'outside') {
+        return json(400, { error: 'We deliver in Phnom Penh only right now. Please choose delivery in Phnom Penh or pick up at the lounge.' });
+      }
+      const fulfilment = body.fulfilment === 'pickup' ? 'pickup' : 'delivery';
       const address = String(body.address || '').trim().slice(0, 300);
       const landmark = String(body.landmark || '').trim().slice(0, 120);
       const note = String(body.note || '').trim().slice(0, 300);
@@ -1058,14 +1061,11 @@ export default async (req) => {
       }
 
       // Pickup has no fare to quote: the order is collected at the lounge.
-      // Outside Phnom Penh is one flat fee wherever the address is, so there
-      // is no distance to measure and no pin to look up.
+      // Delivery is always in Phnom Penh, so the address is quoted.
       const pickupLabel = process.env.PICKUP_LABEL || 'Cigar Connection, upstairs at Paparazzi, Riverside';
       let q;
       if (fulfilment === 'pickup') {
         q = { ok: true, fee: 0, km: 0, minutes: 0, lat: CFG.shopLat, lon: CFG.shopLon };
-      } else if (fulfilment === 'outside') {
-        q = { ok: true, fee: money(CFG.outsideFee), km: 0, minutes: 0, lat: null, lon: null };
       } else {
         const lat = body.lat == null ? NaN : Number(body.lat);
         const lon = body.lon == null ? NaN : Number(body.lon);
